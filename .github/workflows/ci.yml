@@ -28,7 +28,7 @@ jobs:
           fi
           echo "OK: no /tmp hardcodes."
 
-  # ── Python packages: shared libs + 9 MCP servers on mac + win ────────────────
+  # ── Python packages: shared libs + 4 Python MCP servers on mac + win ────────────────
   python-test:
     name: Python — ${{ matrix.package }} @ ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
@@ -37,20 +37,12 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest]
         package:
-          - shared/llm-client
           - shared/platform
           - shared/mcp-testkit
           - mcp-servers/fpga-project-mcp
           - mcp-servers/eda-bridge-mcp
-          - mcp-servers/waveform-mcp
           - mcp-servers/instrument-mcp
           - mcp-servers/datasheet-mcp
-          - mcp-servers/quartus-mcp
-          - mcp-servers/yosys-mcp
-          - mcp-servers/verify-mcp
-        exclude:
-          # Quartus is Windows/Linux only — no macOS runtime, so skip on macOS.
-          - { os: macos-latest, package: mcp-servers/quartus-mcp }
 
     steps:
       - uses: actions/checkout@v4
@@ -79,10 +71,10 @@ jobs:
           set +e
           uv run pytest --tb=short -q
           EXIT_CODE=$?
-          # pytest exit 5 = no tests collected. Acceptable during Phase B bring-up
-          # (each MCP adds tests on its own branch); revisit once Phase B is done.
+          # pytest exit 5 = no tests collected (mcp-testkit is a fixture-only
+          # package). Same rule as `make test`.
           if [ "$EXIT_CODE" -eq 5 ]; then
-            echo "::notice::No tests collected in packages/${{ matrix.package }} — acceptable during Phase B"
+            echo "::notice::No tests collected in packages/${{ matrix.package }}"
             exit 0
           fi
           exit "$EXIT_CODE"
@@ -113,16 +105,21 @@ jobs:
         working-directory: packages/${{ matrix.package }}
         run: cargo test --release --locked
 
-  # ── Skill-adapter drift detection (activated once gen-skills lands) ──────────
-  # Placeholder for Phase B task #11. After tools/gen-skills/generate.py is
-  # committed, this job runs the generator and fails if generated SKILL.md /
-  # command.md / config snippets diverge from what's checked in.
-  docs-generate:
-    name: Skill adapter drift check
+  # ── Closed loop on examples/ with the real open-source toolchain ──────────
+  # check_rtl → run_simulation → synthesize on every example, plus fleet-wide
+  # skill.yaml cross-ref validation against live tool lists. Ubuntu because
+  # iverilog / verilator / yosys install in one apt line there.
+  toolchain-e2e:
+    name: Toolchain e2e (iverilog + verilator + yosys)
     runs-on: ubuntu-latest
-    if: ${{ hashFiles('tools/gen-skills/generate.py') != '' }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Install open-source EDA tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends iverilog verilator yosys
+          iverilog -V 2>&1 | head -1; verilator --version; yosys -V
 
       - uses: astral-sh/setup-uv@v5
         with:
@@ -132,12 +129,29 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Run gen-skills generator
-        run: uv run python tools/gen-skills/generate.py
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: stable
 
-      - name: Verify generated files are up-to-date
+      - name: Sync Python MCPs used by fleet refs
         run: |
-          if ! git diff --exit-code; then
-            echo "::error::gen-skills output is stale. Run 'uv run python tools/gen-skills/generate.py' locally and commit."
-            exit 1
-          fi
+          for p in eda-bridge-mcp fpga-project-mcp instrument-mcp datasheet-mcp; do
+            (cd packages/mcp-servers/$p && uv sync --all-extras)
+          done
+
+      - name: make test-e2e
+        run: make test-e2e
+
+  # ── Skill-adapter drift detection ─────────────────────────────────────────
+  docs-generate:
+    name: Skill adapter drift check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Drift check (also catches stale and untracked generated files)
+        run: uv run --script tools/gen-skills/generate.py --check

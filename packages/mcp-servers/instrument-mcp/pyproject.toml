@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "instrument-mcp"
-version = "0.2.0"
-description = "MCP server for measurement instrument access (oscilloscope / spectrum analyzer) with a sim-vs-real diff classifier skill (instrument_analyze)."
+version = "0.4.0"
+description = "MCP server for measurement instrument access (oscilloscope / spectrum analyzer) with a deterministic sim-vs-real diff classifier."
 readme = "README.md"
 requires-python = ">=3.11,<3.13"
 license = { text = "MIT" }
@@ -25,7 +25,6 @@ dependencies = [
     "numpy>=1.26.0",
     "pandas>=2.2.0",
     "scipy>=1.13.0",
-    "vibe4fpga-llm-client[claude]>=0.1.0",
     "vibe4fpga-platform>=0.1.0",
 ]
 
@@ -48,7 +47,6 @@ dev = [
 instrument-mcp = "instrument_mcp.server:main"
 
 [tool.uv.sources]
-vibe4fpga-llm-client  = { path = "../../shared/llm-client",  editable = true }
 vibe4fpga-platform    = { path = "../../shared/platform",    editable = true }
 vibe4fpga-mcp-testkit = { path = "../../shared/mcp-testkit", editable = true }
 

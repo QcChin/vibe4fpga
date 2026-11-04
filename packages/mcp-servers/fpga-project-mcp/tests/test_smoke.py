@@ -1,8 +1,9 @@
 """Tier 1 smoke tests — stdio handshake + list_tools.
 
 Verifies the server starts, completes the MCP initialize handshake, and
-exposes the 6 static tools + 3 LLM-backed skill tools the skill.yaml manifest
-promises. No LLM calls are made.
+exposes exactly the 6 deterministic project tools. The LLM-backed tools
+(spec_to_rtl / review_rtl / suggest_timing_fix) were removed — RTL generation
+and review moved to host-side skills.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ EXPECTED_STATIC_TOOLS = {
     "find_similar_modules",
 }
 
-EXPECTED_SKILL_TOOLS = {
+REMOVED_LLM_TOOLS = {
     "spec_to_rtl",
     "review_rtl",
     "suggest_timing_fix",
@@ -43,9 +44,10 @@ async def test_list_tools_covers_static_set() -> None:
         assert not missing, f"Missing static tools: {missing}"
 
 
-async def test_list_tools_covers_skill_set() -> None:
-    """All 3 LLM-backed skill tools are registered."""
+async def test_tool_set_is_exactly_static() -> None:
+    """No LLM-backed tools remain; nothing unexpected was added."""
     async with stdio_server_spawn("fpga-project-mcp") as client:
         names = set(await client.list_tools_names())
-        missing = EXPECTED_SKILL_TOOLS - names
-        assert not missing, f"Missing skill tools: {missing}"
+        leaked = names & REMOVED_LLM_TOOLS
+        assert not leaked, f"LLM tools still exposed: {leaked}"
+        assert names == EXPECTED_STATIC_TOOLS

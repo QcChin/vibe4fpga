@@ -53,17 +53,17 @@ message(s) about a project:
 │  Gate: all module specs approved → RTL phase unlocked  │
 ├─ 4. RTL           ─── CODE + FIRST-ORDER QA ───────────┤
 │  rtl/<name>.v  +  docs/fpga/04_rtl_review/<name>.md    │
-│  MCPs:   spec_to_rtl → review_rtl (per module)         │
-│  Gate: every module has zero ERROR findings in review  │
+│  You write RTL (spec2rtl skill) → check_rtl            │
+│  Gate: check_rtl has 0 errors, 0 latch/multi-driver    │
 ├─ 5. Verification  ─── COVERAGE + WAVEFORM DEBUG ───────┤
 │  tb/<name>_tb.sv  +  docs/fpga/05_verification/*.md    │
-│  MCPs:   generate_testbench → run_simulation           │
-│          → debug_waveform → score_verification         │
-│  Gate: sim pass + score_verification overall ≥ PASS    │
+│  You write TB (testbench_gen skill) → run_simulation   │
+│          → detect_anomalies → score_verification       │
+│  Gate: sim verdict pass + score_verification = PASS    │
 ├─ 6. Closure       ─── SYNTH + TIMING + (opt) BOARD ────┤
 │  docs/fpga/06_closure/*.md                             │
-│  MCPs:   run_synthesis / compile_quartus_project       │
-│          → get_timing_report → suggest_timing_fix      │
+│  MCPs:   synthesize_* + pnr_* / run_synthesis /        │
+│          compile_quartus_project → timing (timing_fix) │
 │          (optional: analyze_instrument_diff on board)  │
 │  Gate: timing WNS ≥ 0 at target clock, no synth errors │
 └────────────────────────────────────────────────────────┘
@@ -111,24 +111,30 @@ Phases 3-6 have automated steps. When you reach them:
 - **Phase 3 (module spec)**: optionally call `search_protocol` /
   `search_datasheet` (datasheet-mcp) when the user names a protocol you'd
   like a reference for. Paste relevant quotes into the module spec.
-- **Phase 4 (RTL)**: for each approved module spec, call
-  `spec_to_rtl` with the spec as input and `project_path` set to the user's
-  project root (so Stage 3 context injection picks up naming conventions).
-  Write output to `rtl/<name>.v`. Immediately run `review_rtl` on the
-  result; record findings in `docs/fpga/04_rtl_review/<name>.md`. If
-  findings contain any `severity: ERROR` entries, do NOT advance — go back
-  to the module spec or fix manually, then re-run.
-- **Phase 5 (verification)**: for each module, call `generate_testbench`
-  (verify-mcp) with the RTL + spec + coverage goals. Save to
-  `tb/<name>_tb.sv`. Then `run_simulation` (eda-bridge-mcp) with
-  `simulator: "icarus"`. Capture the VCD and call `debug_waveform`
-  (waveform-mcp) on it. Finally call `score_verification` (verify-mcp)
-  to get an overall PASS / REVIEW / FAIL verdict.
-- **Phase 6 (closure)**: call `run_synthesis` (eda-bridge-mcp) or
-  `compile_quartus_project` (quartus-mcp) per the user's toolchain choice.
-  On timing violations, call `suggest_timing_fix` (fpga-project-mcp) with
-  the timing report. For optional bring-up, use
-  `analyze_instrument_diff` (instrument-mcp) to compare scope captures vs
+The MCP tools are deterministic: they run real programs and never call an
+LLM. You write the RTL and testbenches; the tools decide whether they pass.
+
+- **Phase 4 (RTL)**: for each approved module spec, follow the `spec2rtl`
+  skill. Before writing, call `analyze_naming_conventions_tool` and
+  `get_interface_neighbors` (fpga-project-mcp) so names match the project.
+  Write `rtl/<name>.v`, then run `check_rtl` (eda-bridge-mcp). Record its
+  findings in `docs/fpga/04_rtl_review/<name>.md`, along with your own
+  review of what the tools cannot prove (CDC, reset coverage, spec intent;
+  see the `code_review` skill). Do NOT advance while `check_rtl` reports
+  errors or any `latch` / `multi_driver` / `comb_loop` finding.
+- **Phase 5 (verification)**: for each module, write `tb/<name>_tb.sv`
+  following the `testbench_gen` skill. Run `run_simulation`
+  (eda-bridge-mcp). A verdict of `unclear` is not a pass. If it fails, dump
+  a VCD and use `detect_anomalies` / `extract_signal_events`
+  (waveform-mcp-rs) before you change code. Finally call
+  `score_verification` with the lint and sim reports to get PASS / REVIEW /
+  FAIL.
+- **Phase 6 (closure)**: synthesize with the user's toolchain. The
+  open-source flow is `synthesize_ice40` / `synthesize_ecp5` then
+  `pnr_ice40` / `pnr_ecp5`. Vendor flows are `run_synthesis` (Vivado) or
+  `compile_quartus_project` (Quartus), all on eda-bridge-mcp. On timing
+  violations follow the `timing_fix` skill. For optional bring-up, use
+  `analyze_instrument_diff` (instrument-mcp) to compare scope captures with
   simulation.
 
 If a required tool (iverilog, vivado, quartus_sh, yosys) isn't on the

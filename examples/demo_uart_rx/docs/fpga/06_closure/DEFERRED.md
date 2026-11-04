@@ -1,35 +1,27 @@
 # Phase 6 — DEFERRED
 
-Phase 6 (synthesis / timing / bring-up) is not executed in this demo.
+Phase 6 (timing closure / bring-up) is not complete for this demo.
 
-## Why
+## Status (v0.4)
 
-Executing Phase 6 needs at least one of:
-- Yosys + nextpnr-ice40 + icepack (for the open-source iCE40 flow
-  declared in Phase 1 §Target platform) — not installed on this machine
-- Vivado — not installed
-- Quartus — not installed
+- **Synthesis runs.** `eda-bridge-mcp.synthesize_generic` and
+  `synthesize_ice40` both succeed. iCE40 mapping of `uart_rx` (with
+  `uart_baud_gen`) uses 41 `SB_LUT4` and 36 flip-flops.
+- **P&R and bitstream not run.** These need nextpnr-ice40 and icepack,
+  which are not part of the CI toolchain.
+- **Phase 5 passes** (see `../05_verification/plan.md`), so closure is no
+  longer blocked on simulation.
 
 ## What unblocks Phase 6
 
-Easiest path is the Lattice iCE40 open-source flow (what Phase 1 picked):
+1. Install nextpnr + icestorm (OSS CAD Suite, or `brew install nextpnr icestorm`).
+2. Run, via `eda-bridge-mcp`:
 
-```bash
-# Install oss-cad-suite from https://github.com/YosysHQ/oss-cad-suite-build/releases
-# Then this demo can run:
-
-mcp__yosys-mcp__synthesize_ice40    # → netlist JSON
-mcp__yosys-mcp__pnr_ice40           # → .asc
-mcp__yosys-mcp__pack_ice40_bitstream # → .bin
+```text
+synthesize_ice40      → netlist JSON
+pnr_ice40             → .asc + Fmax
+pack_ice40_bitstream  → .bin
 ```
 
-Or switch to Yosys generic synthesis (gives resource-count answers
-without needing nextpnr):
-
-```bash
-mcp__yosys-mcp__synthesize_generic   # → cell count + JSON netlist only
-```
-
-Phase 6 is optional for the demo's purpose (proving the `fpga_flow`
-skill drives the stages 1-5 correctly), so it is parked here as a
-documented gap rather than a flow failure.
+(In v0.3 these tools lived in the separate `yosys-mcp`, which has since been
+merged into `eda-bridge-mcp`.)

@@ -2,190 +2,164 @@
 
 > 🌐 [中文](demo-walkthrough.zh.md) · **English**
 
-A concrete 10-minute demo you can run today that exercises five of the eight
-MCPs in sequence. Uses the tiny [`saturating_counter`](../examples/saturating_counter/)
-DUT as a worked example.
+A 10-minute demo that runs the full closed loop: the host model writes the
+code, and deterministic tools check it. It uses the tiny
+[`saturating_counter`](../examples/saturating_counter/) DUT as a worked
+example.
 
 **Prereqs:**
-* MCPs installed (`make install`)
+* MCPs installed (installer from the README, or `make bootstrap`)
 * Claude Code / Codex / OpenCode configured with the snippet from `configs/`
-* `brew install icarus-verilog` (macOS) or oss-cad-suite (Windows)
-* `ANTHROPIC_API_KEY` set in your environment
+* `brew install icarus-verilog verilator yosys` (macOS),
+  `sudo apt install iverilog verilator yosys` (Ubuntu) or OSS CAD Suite (Windows)
 
-Every step below is a prompt you'd type into your agent host. The agent
-routes each call to the right MCP tool — you don't invoke tools directly.
+No API key is needed. Every step below is a prompt you type into your agent
+host. The host's own model does the writing and reasoning and calls the MCP
+tools to check its work.
 
 ---
 
-## 1 · Generate RTL from a spec
+## 1 · Write RTL from a spec
 
 **Prompt:**
-> Use `spec_to_rtl` to build me a 4-bit up/down saturating counter.
+> Use spec2rtl to build me a 4-bit up/down saturating counter.
 > It should clamp at `4'hF` when counting up and `4'h0` when counting
 > down rather than wrapping. Expose `at_max` / `at_min` status flags.
 > Active-low synchronous reset, 100 MHz target clock.
 
-**What happens under the hood:**
-* `fpga-project-mcp.spec_to_rtl` runs the 5-stage pipeline
-  * stage 1 — parses your English into a `DesignIntent` JSON
-  * stage 2 — flags ambiguities; a saturating counter is unambiguous, so no
-    blocking questions are raised
-  * stage 3 — scans your project dir (if one is open) for naming conventions
-  * stage 4 — generates the RTL at temperature=0.1
-  * stage 5 — a second LLM call audits the result; repairs up to 2 rounds
+**What happens:**
+* The `spec2rtl` skill tells the host to extract the intent, ask about
+  blocking ambiguities (a saturating counter has none), and write the RTL
+  following the skill's RTL rules.
+* The host then calls `eda-bridge-mcp.check_rtl` on the file. It fixes any
+  `error`, `latch`, `multi_driver`, `comb_loop` or `undriven` finding and
+  re-checks, for up to 3 rounds.
 
-**What you get back:**
-A `Spec2RTLResult` dict with fields like `rtl_code`, `self_check`, `score`,
-and the audit trail of autonomous decisions. The RTL should look similar to
+The result should look similar to
 [`examples/saturating_counter/saturating_counter.v`](../examples/saturating_counter/saturating_counter.v).
 
 ---
 
-## 2 · Review the generated RTL
+## 2 · Review the RTL
 
 **Prompt:**
-> Now run `review_rtl` on what you just produced.
+> Now run code_review on it.
 
 **What happens:**
-* `fpga-project-mcp.review_rtl` ships the RTL through the 10-point FPGA
-  pitfall checklist (latch inference, CDC, multi-driver, reset coverage,
-  blocking/non-blocking, initial blocks, sensitivity lists, signed/unsigned,
-  dangling ports)
-* Returns `{findings: [...], error_count, warning_count, summary}`
+* `eda-bridge-mcp.check_rtl` runs Verilator `-Wall` and Yosys
+  `proc; check`, and returns
+  `{findings, error_count, warning_count, by_category, tools_missing}`.
+* The host reports those tool findings first. It then adds its own
+  judgement on what tools can't prove (CDC, reset coverage, signedness,
+  spec intent), labelled as such.
 
-For a clean counter you'd expect an empty findings list. If the spec2rtl
-stage-5 self-check missed something subtle (e.g. reset on `at_max` being
-combinational), code_review usually catches it.
+For the reference counter, `check_rtl` reports zero errors and no
+latch / multi-driver / loop findings.
 
 ---
 
-## 3 · Generate a testbench
+## 3 · Write a testbench and simulate
 
 **Prompt:**
-> Generate a self-checking testbench for the counter with
-> `generate_testbench`. Cover reset recovery, saturation at both bounds,
-> and the enable-held-low case. Target iverilog.
+> Write a self-checking testbench for the counter with testbench_gen. Cover
+> reset recovery, saturation at both bounds, and the enable-held-low case.
 
 **What happens:**
-* `verify-mcp.generate_testbench` builds a SystemVerilog testbench with
-  clock generation, reset sequence, directed scenarios, SVA assertions,
-  covergroup, and a watchdog
-* Output has the `$display("PASS")` / `$display("FAIL")` convention so the
-  simulator-log parser can score it
+* The host writes the testbench following the skill's rules. The rules are
+  Icarus `-g2012` compatible: procedural checks, a final `PASS` /
+  `FAIL: <n> errors` line, a watchdog, and no covergroups.
+* `eda-bridge-mcp.run_simulation` compiles the testbench with `iverilog
+  -g2012`, runs it with `vvp`, and parses the log:
+  * it counts PASS / FAIL / `$error` / `$fatal` / assertion markers;
+  * it collapses the counts into a `verdict` ∈ `{pass, fail, error, unclear}`.
+* The host iterates until the verdict is `pass`. `unclear` (no markers)
+  counts as not done.
 
-A reference testbench is [`examples/saturating_counter/tb_saturating_counter.sv`](../examples/saturating_counter/tb_saturating_counter.sv).
-
----
-
-## 4 · Run the simulation
-
-**Prompt:**
-> Write both files to disk as `saturating_counter.v` and
-> `tb_saturating_counter.sv`, then call `run_simulation` with
-> simulator=icarus.
-
-**What happens:**
-* Agent host uses its built-in file-write tool to save both files
-* `eda-bridge-mcp.run_simulation` compiles via `iverilog -g2012`, runs via
-  `vvp`, captures stdout/stderr
-* `parse_sim_log` interprets the output:
-  * counts PASS / FAIL / `$error` / `$fatal` / assertion markers
-  * surfaces up to 10 offending lines
-  * collapses counts into a single `verdict` ∈ `{pass, fail, error, unclear}`
-
-**You get back:**
 ```json
 {
   "success":  true,
   "verdict":  "pass",
-  "summary":  { "pass_count": 7, "fail_count": 0, ... },
+  "summary":  { "pass_count": 5, "fail_count": 0, ... },
   "stdout":   "...",
   "vcd_path": null
 }
 ```
 
-A `$finish` without any PASS markers would come back as `verdict=unclear`,
-not a silent pass — this was the code-review-discovered gap that
-`fix: critical post-review bugs` closed.
+A reference testbench is
+[`examples/saturating_counter/tb_saturating_counter.sv`](../examples/saturating_counter/tb_saturating_counter.sv).
 
 ---
 
-## 5 · If a test fails — debug the waveform
+## 4 · If a test fails, debug the waveform
 
-Suppose the testbench reported `verdict=fail`. Ask:
+Suppose the verdict was `fail`. Ask:
 
-> Parse the VCD at `saturating_counter.vcd` with `debug_waveform` and tell
-> me which signal misbehaved. Focus on the count and direction signals.
+> Use waveform_debug on `saturating_counter.vcd`. Focus on count and dir.
 
 **What happens:**
-* `waveform-mcp-rs.debug_waveform` loads the VCD via the Rust parser
-* Runs the 5 deterministic detectors (glitches, X/Z, CDC, AXI handshake,
-  stall timeout) concurrently on tokio
-* The LLM reasoning layer (built-in Anthropic client) correlates detector
-  findings with the spec — skipped automatically when no anomalies fire
+* `waveform-mcp-rs.detect_anomalies` runs 5 deterministic detectors
+  (glitch, X/Z, CDC, AXI, handshake timeout). It returns the findings, the
+  inferred clock and a compressed event narrative.
+* The host uses `extract_signal_events` around each finding and
+  `map_signal_to_rtl` to find the driving code. It then explains the root
+  cause from that evidence and proposes a fix.
 
 ---
 
-## 6 · Score the full run
+## 5 · Synthesize
 
 **Prompt:**
-> Score this verification run with `score_verification`: use the sim log
-> you captured above, plus the empty lint/formal/synth reports for now.
-> Include the original spec as the compliance check.
+> Synthesize it for iCE40 and tell me the resource usage.
+
+`eda-bridge-mcp.synthesize_ice40` runs Yosys and returns the cell counts.
+For the reference counter that is 12 `SB_LUT4`, 4 `SB_DFFER` and 4
+`SB_CARRY`, as `cells: {lut: 12, ff: 4, ...}`.
+
+---
+
+## 6 · Score the run
+
+**Prompt:**
+> Score this verification run with the verification skill.
 
 **What happens:**
-* `verify-mcp.score_verification` runs 5 stages:
-  1. lint_report parse (deterministic regex)
-  2. sim_log parse (reuses the same convention as eda-bridge-mcp)
-  3. formal_report parse
-  4. synth_report parse (WNS extraction)
-  5. LLM spec-compliance check against the RTL
-* Returns `{stages, score, verdict, overall_verdict, breakdown, notes, report_md}`
-
-Verdict thresholds: **PASS ≥ 85**, **REVIEW 60-84**, **FAIL < 60**.
+* The host passes the real lint output and the sim log to
+  `eda-bridge-mcp.score_verification`. It can also pass a
+  `spec_check_results` list that it built itself by reading the spec
+  clause by clause.
+* The scorer is deterministic:
+  `{stages, score, verdict, breakdown, notes, missing_stages}`.
+* Thresholds: **PASS ≥ 85**, **REVIEW 60–84**, **FAIL < 60**. A missing lint
+  or sim report, or a sim log with no PASS/FAIL markers, caps the verdict at
+  REVIEW.
 
 ---
 
 ## What's *not* demonstrated here
 
-* **Timing closure loop** — `suggest_timing_fix` reads Vivado reports and
-  recommends fixes, but doesn't re-synthesise. User must apply the
-  suggestion and re-run `run_synthesis` manually.
-* **Full Xilinx flow** — requires Vivado. `eda-bridge-mcp.run_synthesis`
-  wires up the TCL, but the PnR → bitstream steps are outside this demo.
-* **iCE40 open-source flow** — `yosys-mcp` can take you from RTL to
-  bitstream, but needs oss-cad-suite on PATH.
-* **Oscilloscope correlation** — `instrument-mcp.analyze_instrument_diff`
-  needs a real scope (or CSV capture) and `pyvisa` backend.
+* **Vendor flows**: Vivado (`run_synthesis`) and Quartus
+  (`compile_quartus_project`) need those tools installed and are not run
+  in CI.
+* **Place & route**: `pnr_ice40` / `pnr_ecp5` need nextpnr on PATH.
+* **Oscilloscope correlation**: `instrument-mcp.analyze_instrument_diff`
+  needs a CSV capture or a real scope with a `pyvisa` backend.
 
-See [`docs/architecture.md`](architecture.md) for the full MCP inventory
-and which one owns each capability.
+See [`docs/architecture.md`](architecture.md) for the full MCP inventory.
 
 ---
 
 ## Rehearse offline
 
-Without agent-host orchestration, you can still verify the machinery:
+Without an agent host you can run the same loop the CI e2e job runs:
 
 ```bash
-# 1. Run the reference testbench end-to-end.
+make test-e2e     # check_rtl → run_simulation → synthesize_generic on examples/
+```
+
+Or run the reference testbench by hand:
+
+```bash
 cd examples/saturating_counter
 iverilog -g2012 -o tb.vvp saturating_counter.v tb_saturating_counter.sv
 vvp tb.vvp
-
-# 2. Call run_simulation directly by piping stdio JSON-RPC.
-#    (For real workflows let Claude Code / Codex / OpenCode do this.)
-cd ../..
-eda-bridge-mcp <<'REQ'
-{"jsonrpc":"2.0","id":1,"method":"tools/call",
- "params":{"name":"run_simulation",
-           "arguments":{
-             "project_path":"/abs/path/examples/saturating_counter",
-             "testbench":"/abs/path/examples/saturating_counter/tb_saturating_counter.sv",
-             "source_files":["/abs/path/examples/saturating_counter/saturating_counter.v"],
-             "simulator":"icarus"}}}
-REQ
 ```
-
-(The trailing handshake + `initialize` call is normally handled by the agent
-host; raw invocation like the above is mainly for debugging.)

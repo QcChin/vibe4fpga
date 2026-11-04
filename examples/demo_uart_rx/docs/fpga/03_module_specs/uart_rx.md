@@ -1,7 +1,7 @@
 # Phase 3 — Module spec: `uart_rx`
 
 > Populated 2026-05-05 by the `fpga_flow` skill.
-> **Status: approved.** Fed into Phase 4's `spec_to_rtl`.
+> **Status: approved.** Fed into Phase 4 (in v0.3, the since-removed LLM `spec_to_rtl` tool).
 
 ## Source of truth
 - `02_architecture.md` §Top-level module list — uart_rx row
@@ -118,7 +118,7 @@ stateDiagram-v2
     STOP --> IDLE: tick=16 (assert valid or frame_error)
 ```
 
-FSM encoding: binary (11 states → 4 bits). `spec_to_rtl` may choose
+FSM encoding: binary (11 states → 4 bits). The RTL author may choose
 one-hot if the target toolchain prefers it; either is fine.
 
 ### Pipeline / dataflow

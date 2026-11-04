@@ -1,163 +1,151 @@
-# 端到端演示走查
+# 端到端演示
 
 > 🌐 **中文** · [English](demo-walkthrough.md)
 
-一个能马上跑、约 10 分钟的实战演示，按顺序串联 8 个 MCP 中的 5 个。被测对象是仓库里的小 [`saturating_counter`](../examples/saturating_counter/)。
+一个 10 分钟的演示，跑完整的闭环：宿主模型写代码，确定性工具负责检查。以很小的
+[`saturating_counter`](../examples/saturating_counter/) DUT 为例。
 
 **前置条件：**
-* MCP 已装好（`make install`）
-* Claude Code / Codex / OpenCode 已用 `configs/` 中的片段配置好
-* `brew install icarus-verilog`（macOS）或 oss-cad-suite（Windows）
-* 环境变量里有 `ANTHROPIC_API_KEY`
+* 已安装各 MCP（运行 README 里的安装脚本，或 `make bootstrap`）
+* Claude Code / Codex / OpenCode 已按 `configs/` 里的片段配置好
+* macOS 上 `brew install icarus-verilog verilator yosys`，Ubuntu 上
+  `sudo apt install iverilog verilator yosys`，Windows 上用 OSS CAD Suite
 
-下面每一步都是你在 agent 宿主里要输入的 prompt。Agent 自己把每个调用路由到对应的 MCP 工具——你不直接调工具。
+不需要 API key。下面每一步都是你在 agent 宿主里输入的 prompt：宿主自己的模型
+负责写代码和推理，并调用 MCP 工具检查结果。
 
 ---
 
-## 1 · 从 spec 生成 RTL
+## 1 · 根据 spec 写 RTL
 
 **Prompt：**
-> Use `spec_to_rtl` to build me a 4-bit up/down saturating counter.
+> Use spec2rtl to build me a 4-bit up/down saturating counter.
 > It should clamp at `4'hF` when counting up and `4'h0` when counting
 > down rather than wrapping. Expose `at_max` / `at_min` status flags.
 > Active-low synchronous reset, 100 MHz target clock.
 
-**内部发生了什么：**
-* `fpga-project-mcp.spec_to_rtl` 跑 5 阶段流水线
-  * 阶段 1 —— 把英文 spec 解析成 `DesignIntent` JSON
-  * 阶段 2 —— 标注歧义；饱和计数器无歧义，所以不会有阻塞性提问
-  * 阶段 3 —— 扫描当前项目目录（如果打开了一个）寻找命名规范
-  * 阶段 4 —— 以 temperature=0.1 生成 RTL
-  * 阶段 5 —— 第二次 LLM 调用做自检；最多 2 轮修复
+**过程：**
+* `spec2rtl` skill 让宿主先提取设计意图，追问阻塞性的歧义（饱和计数器没有
+  这类歧义），然后按 skill 里的 RTL 规则写代码。
+* 写完后宿主调用 `eda-bridge-mcp.check_rtl` 检查文件。有 `error`、`latch`、
+  `multi_driver`、`comb_loop` 或 `undriven` 问题就修复后重新检查，最多 3 轮。
 
-**你拿到什么：**
-一个 `Spec2RTLResult` dict，字段包括 `rtl_code`、`self_check`、`score`，以及自主决策的审计轨迹。生成的 RTL 应该和 [`examples/saturating_counter/saturating_counter.v`](../examples/saturating_counter/saturating_counter.v) 接近。
-
----
-
-## 2 · 评审生成的 RTL
-
-**Prompt：**
-> Now run `review_rtl` on what you just produced.
-
-**内部发生了什么：**
-* `fpga-project-mcp.review_rtl` 把 RTL 喂进 FPGA 10 大坑清单（锁存器推断、CDC、多驱动、复位覆盖、阻塞 / 非阻塞、initial 块、敏感列表、有符号 / 无符号混用、悬空端口）
-* 返回 `{findings: [...], error_count, warning_count, summary}`
-
-干净的计数器应该 findings 列表为空。spec2rtl 阶段 5 自检漏掉的细微问题（比如 `at_max` 复位是组合逻辑而非时序），code_review 通常能补救。
+结果应该和
+[`examples/saturating_counter/saturating_counter.v`](../examples/saturating_counter/saturating_counter.v)
+差不多。
 
 ---
 
-## 3 · 生成 Testbench
+## 2 · 评审 RTL
 
 **Prompt：**
-> Generate a self-checking testbench for the counter with
-> `generate_testbench`. Cover reset recovery, saturation at both bounds,
-> and the enable-held-low case. Target iverilog.
+> Now run code_review on it.
 
-**内部发生了什么：**
-* `verify-mcp.generate_testbench` 构造一个 SystemVerilog testbench，含时钟生成、复位序列、定向场景、SVA 断言、covergroup、看门狗
-* 输出遵循 `$display("PASS")` / `$display("FAIL")` 约定，仿真日志解析器能据此评分
+**过程：**
+* `eda-bridge-mcp.check_rtl` 运行 Verilator `-Wall` 和 Yosys `proc; check`，
+  返回 `{findings, error_count, warning_count, by_category, tools_missing}`。
+* 宿主先报告工具给出的问题，再对工具无法证明的部分（CDC、复位覆盖、有符号数、
+  spec 意图）给出自己的判断，并标明这是判断。
 
-参考 testbench 在 [`examples/saturating_counter/tb_saturating_counter.sv`](../examples/saturating_counter/tb_saturating_counter.sv)。
+对参考计数器，`check_rtl` 报告 0 个 error，也没有 latch / 多驱动 / 组合环问题。
 
 ---
 
-## 4 · 跑仿真
+## 3 · 写 testbench 并仿真
 
 **Prompt：**
-> Write both files to disk as `saturating_counter.v` and
-> `tb_saturating_counter.sv`, then call `run_simulation` with
-> simulator=icarus.
+> Write a self-checking testbench for the counter with testbench_gen. Cover
+> reset recovery, saturation at both bounds, and the enable-held-low case.
 
-**内部发生了什么：**
-* Agent 宿主用自带的写文件工具把两份文件落盘
-* `eda-bridge-mcp.run_simulation` 调 `iverilog -g2012` 编译、`vvp` 运行，抓 stdout/stderr
-* `parse_sim_log` 解读输出：
-  * 计 PASS / FAIL / `$error` / `$fatal` / 断言标记数
-  * 暴露最多 10 行违例
-  * 把计数压成单一 `verdict` ∈ `{pass, fail, error, unclear}`
+**过程：**
+* 宿主按 skill 的规则写 testbench。这些规则兼容 Icarus `-g2012`：用过程式
+  检查，最后输出一行 `PASS` 或 `FAIL: <n> errors`，带 watchdog，不用
+  covergroup。
+* `eda-bridge-mcp.run_simulation` 用 `iverilog -g2012` 编译、`vvp` 运行，
+  并解析日志：
+  * 统计 PASS / FAIL / `$error` / `$fatal` / assertion 标记；
+  * 把统计结果归纳成一个 `verdict` ∈ `{pass, fail, error, unclear}`。
+* 宿主反复迭代，直到 verdict 为 `pass`。`unclear`（没有任何标记）不算完成。
 
-**返回：**
 ```json
 {
   "success":  true,
   "verdict":  "pass",
-  "summary":  { "pass_count": 7, "fail_count": 0, ... },
+  "summary":  { "pass_count": 5, "fail_count": 0, ... },
   "stdout":   "...",
   "vcd_path": null
 }
 ```
 
-一个有 `$finish` 但没任何 PASS 标记的运行会被判 `verdict=unclear`，不会被静默放过—— 这是 `fix: critical post-review bugs` 那次修掉的、code review 发现的漏洞。
+参考 testbench 见
+[`examples/saturating_counter/tb_saturating_counter.sv`](../examples/saturating_counter/tb_saturating_counter.sv)。
 
 ---
 
-## 5 · 测试失败时 —— 调试波形
+## 4 · 测试失败时调试波形
 
-假设 testbench 报了 `verdict=fail`，问：
+假设 verdict 是 `fail`，可以问：
 
-> Parse the VCD at `saturating_counter.vcd` with `debug_waveform` and tell
-> me which signal misbehaved. Focus on the count and direction signals.
+> Use waveform_debug on `saturating_counter.vcd`. Focus on count and dir.
 
-**内部发生了什么：**
-* `waveform-mcp-rs.debug_waveform` 走 Rust parser 载入 VCD
-* 在 tokio 上并发跑 5 个确定性检测器（毛刺、X/Z、CDC、AXI 握手、停滞超时）
-* LLM 推理层（内置 Anthropic 客户端）把检测器结果跟 spec 关联 —— 无 anomaly 时自动跳过
+**过程：**
+* `waveform-mcp-rs.detect_anomalies` 运行 5 个确定性检测器（毛刺、X/Z、CDC、
+  AXI、握手超时），返回检测结果、推断出的时钟和压缩后的事件描述。
+* 宿主用 `extract_signal_events` 查看每个问题附近的事件，用 `map_signal_to_rtl`
+  找到驱动该信号的代码，然后根据这些证据解释根因并给出修复方案。
 
 ---
 
-## 6 · 给整次运行打分
+## 5 · 综合
 
 **Prompt：**
-> Score this verification run with `score_verification`: use the sim log
-> you captured above, plus the empty lint/formal/synth reports for now.
-> Include the original spec as the compliance check.
+> Synthesize it for iCE40 and tell me the resource usage.
 
-**内部发生了什么：**
-* `verify-mcp.score_verification` 跑 5 阶段：
-  1. lint 报告解析（确定性正则）
-  2. sim 日志解析（复用 eda-bridge-mcp 的约定）
-  3. formal 报告解析
-  4. synth 报告解析（WNS 抽取）
-  5. LLM 对照 RTL 做 spec 合规检查
-* 返回 `{stages, score, verdict, overall_verdict, breakdown, notes, report_md}`
-
-判定阈值：**PASS ≥ 85**、**REVIEW 60-84**、**FAIL < 60**。
+`eda-bridge-mcp.synthesize_ice40` 运行 Yosys 并返回单元统计。参考计数器的结果是
+12 个 `SB_LUT4`、4 个 `SB_DFFER`、4 个 `SB_CARRY`，即
+`cells: {lut: 12, ff: 4, ...}`。
 
 ---
 
-## 这里没演示的部分
+## 6 · 给本次验证打分
 
-* **时序闭环** —— `suggest_timing_fix` 能读 Vivado 报告给建议，但不会重新综合。用户得自己应用建议再手工调一次 `run_synthesis`。
-* **完整 Xilinx 流程** —— 需要 Vivado。`eda-bridge-mcp.run_synthesis` 把 TCL 都接好了，但 PnR → 比特流不在本 demo 范围。
-* **iCE40 开源流程** —— `yosys-mcp` 能从 RTL 走到比特流，但需要 PATH 上有 oss-cad-suite。
-* **示波器关联** —— `instrument-mcp.analyze_instrument_diff` 需要实物示波器（或 CSV 抓波）和 `pyvisa` 后端。
+**Prompt：**
+> Score this verification run with the verification skill.
 
-完整的 MCP 清单 + 每个能力归谁见 [`docs/architecture.md`](architecture.md)。
+**过程：**
+* 宿主把真实的 lint 输出和仿真日志传给 `eda-bridge-mcp.score_verification`。
+  也可以附上一份 `spec_check_results`，这是宿主自己逐条读 spec 整理出来的。
+* 评分是确定性的，返回
+  `{stages, score, verdict, breakdown, notes, missing_stages}`。
+* 阈值：**PASS ≥ 85**，**REVIEW 60–84**，**FAIL < 60**。缺少 lint 或仿真报告，
+  或者仿真日志里没有 PASS/FAIL 标记时，verdict 最高只能是 REVIEW。
 
 ---
 
-## 不接 agent 宿主也能离线验证
+## 本演示**不**覆盖的内容
+
+* **厂商工具链**：Vivado（`run_synthesis`）和 Quartus（`compile_quartus_project`）
+  需要装好对应工具，CI 里不跑。
+* **布局布线**：`pnr_ice40` / `pnr_ecp5` 需要 PATH 上有 nextpnr。
+* **示波器对比**：`instrument-mcp.analyze_instrument_diff` 需要一份 CSV 抓波，
+  或者一台真实示波器加 `pyvisa` 后端。
+
+完整的 MCP 列表见 [`docs/architecture.zh.md`](architecture.zh.md)。
+
+---
+
+## 离线预演
+
+没有 agent 宿主时，也可以跑和 CI e2e job 相同的闭环：
 
 ```bash
-# 1. 跑参考 testbench 端到端
+make test-e2e     # 对 examples/ 执行 check_rtl → run_simulation → synthesize_generic
+```
+
+或者手动运行参考 testbench：
+
+```bash
 cd examples/saturating_counter
 iverilog -g2012 -o tb.vvp saturating_counter.v tb_saturating_counter.sv
 vvp tb.vvp
-
-# 2. 用管道塞 stdio JSON-RPC 直接调 run_simulation
-#    （正常使用让 Claude Code / Codex / OpenCode 来做就行。）
-cd ../..
-eda-bridge-mcp <<'REQ'
-{"jsonrpc":"2.0","id":1,"method":"tools/call",
- "params":{"name":"run_simulation",
-           "arguments":{
-             "project_path":"/abs/path/examples/saturating_counter",
-             "testbench":"/abs/path/examples/saturating_counter/tb_saturating_counter.sv",
-             "source_files":["/abs/path/examples/saturating_counter/saturating_counter.v"],
-             "simulator":"icarus"}}}
-REQ
 ```
-
-（前面那次握手 + `initialize` 调用通常由 agent 宿主代办；上面这种裸调主要给 debug 用。）

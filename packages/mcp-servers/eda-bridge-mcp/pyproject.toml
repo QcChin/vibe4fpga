@@ -4,13 +4,13 @@ build-backend = "hatchling.build"
 
 [project]
 name = "eda-bridge-mcp"
-version = "0.2.0"
-description = "EDA tool control MCP server — Vivado synthesis / Icarus Verilog / Verilator lint, with structured error classification."
+version = "0.4.0"
+description = "Deterministic EDA gateway MCP: Verilator/Yosys checks, Icarus simulation, Yosys/nextpnr, Vivado, Quartus, and verification scoring. No LLM calls."
 readme = "README.md"
 requires-python = ">=3.11,<3.13"
 license = { text = "MIT" }
 authors = [{ name = "vibe4fpga contributors" }]
-keywords = ["mcp", "fpga", "vivado", "verilator", "icarus-verilog", "lint", "synthesis"]
+keywords = ["mcp", "fpga", "vivado", "quartus", "yosys", "nextpnr", "verilator", "icarus-verilog", "lint", "synthesis"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Programming Language :: Python :: 3.11",

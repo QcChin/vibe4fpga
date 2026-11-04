@@ -4,13 +4,13 @@ build-backend = "hatchling.build"
 
 [project]
 name = "fpga-project-mcp"
-version = "0.2.0"
-description = "MCP server for FPGA project indexing, module hierarchy, and 3 LLM-backed skills (spec2rtl, code_review, suggest_timing_fix)."
+version = "0.4.0"
+description = "MCP server for FPGA RTL project indexing: pyslang-backed module/port/instance extraction, hierarchy, signal search, naming conventions."
 readme = "README.md"
 requires-python = ">=3.11,<3.13"
 license = { text = "MIT" }
 authors = [{ name = "vibe4fpga contributors" }]
-keywords = ["mcp", "fpga", "verilog", "systemverilog", "spec2rtl", "timing"]
+keywords = ["mcp", "fpga", "verilog", "systemverilog", "slang", "hierarchy"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Programming Language :: Python :: 3.11",
@@ -21,22 +21,15 @@ classifiers = [
 dependencies = [
     "mcp>=1.0.0",
     "pydantic>=2.6.0",
-    "networkx>=3.2.0",
-    "pygments>=2.17.0",
-    "vibe4fpga-llm-client[claude]>=0.1.0",
+    "pyslang>=12.1",
     "vibe4fpga-platform>=0.1.0",
 ]
 
 [project.optional-dependencies]
-# sentence-transformers is a ~300MB torch-transitive dep; gate it behind an extra
-# so a plain `uv tool install fpga-project-mcp` stays lean. Enable only when
-# the user actually wants vector-search over module descriptions.
-embed = [
-    "sentence-transformers>=2.7.0",
-]
 dev = [
     "pytest>=8.0.0",
     "pytest-asyncio>=0.23.0",
+    "pyyaml>=6.0",
     "ruff>=0.4.0",
     "vibe4fpga-mcp-testkit",
 ]
@@ -45,7 +38,6 @@ dev = [
 fpga-project-mcp = "fpga_project_mcp.server:main"
 
 [tool.uv.sources]
-vibe4fpga-llm-client  = { path = "../../shared/llm-client",  editable = true }
 vibe4fpga-platform    = { path = "../../shared/platform",    editable = true }
 vibe4fpga-mcp-testkit = { path = "../../shared/mcp-testkit", editable = true }
 

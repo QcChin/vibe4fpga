@@ -11,9 +11,7 @@ from __future__ import annotations
 
 import csv
 import io
-import re
 from pathlib import Path
-
 
 _TIME_UNIT_TO_NS = {
     "s":  1e9,

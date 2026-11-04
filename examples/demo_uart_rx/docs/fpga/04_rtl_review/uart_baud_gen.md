@@ -4,10 +4,17 @@
 > `03_module_specs/uart_baud_gen.md`. This demo skipped the full spec2rtl
 > 5-stage pipeline; it used the Stage-4 RTL_GENERATOR prompt directly.
 
+> **v0.4 note.** The findings below come from the v0.3 LLM `review_rtl` tool,
+> which has since been removed, and are kept as a historical record. They
+> were a model's opinion, not tool output. The current deterministic check
+> is `eda-bridge-mcp.check_rtl` (Verilator `-Wall` + Yosys `check`); its
+> result is in the "check_rtl (v0.4)" section at the end. Passing
+> `check_rtl` does not mean the module works: see `05_verification/plan.md`.
+
 ## Artifact
 - RTL file: `rtl/uart_baud_gen.v` (1907 characters)
 
-## review_rtl result
+## review_rtl result (v0.3 LLM, historical)
 | Severity | Count |
 |----------|-------|
 | ERROR    | 1 |
@@ -21,7 +28,7 @@
 - **WARNING** [style] line 11: DIV is computed using integer division which silently truncates. If CLK_HZ is not evenly divisible by (BAUD_HZ * OVERSAMPLE), the baud rate will be inaccurate with no warning to the user.
 - **WARNING** [style] line 36: The increment 'counter + {{(CNT_W-1){1'b0}}, 1'b1}' uses a replication of (CNT_W-1) zeros. When CNT_W=1, this becomes {{0{1'b0}}, 1'b1} which is a zero-width replication — illegal per IEEE 1800 and will cause elaboration errors in strict-mode tools.
 
-### review_rtl summary
+### review_rtl summary (v0.3, historical)
 1 error(s), 3 warning(s) found in uart_baud_gen.v
 
 ### Raw findings JSON
@@ -82,6 +89,13 @@
 
 ## Phase 4 exit gate (this module)
 
-- [ ] review_rtl reports zero ERROR severity findings
+- [x] `check_rtl` reports zero errors (v0.4)
 - [x] Manual edits: none yet (auto-generated)
 - [ ] User approval: demo auto-approved (no real user sign-off)
+
+## check_rtl (v0.4)
+
+`check_rtl([rtl/uart_baud_gen.v], top_module="uart_baud_gen")`: 0 errors,
+0 warnings. The zero-width replication the LLM review flagged as an "ERROR"
+only arises for `DIV == 1`, which is outside the spec's parameter range;
+neither Verilator nor Yosys reports it at the default parameters.

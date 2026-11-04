@@ -2,9 +2,8 @@
 
 waveform-mcp-rs absorbed the Python `waveform-mcp` package as of v0.3.0.
 The binary now exposes 7 tools: 4 pure-parsing tools, 2 protocol/source
-helpers, and 1 LLM-backed skill (`debug_waveform`). The smoke test only
-asserts tool registration — the LLM step is exercised by Rust integration
-tests gated on ANTHROPIC_* env vars.
+helpers, and the deterministic `detect_anomalies` tool. The smoke test only
+asserts tool registration; detector behaviour is covered by `cargo test`.
 """
 
 from __future__ import annotations
@@ -31,7 +30,7 @@ EXPECTED_TOOLS = {
     "summarize_waveform",
     "decode_axi",
     "map_signal_to_rtl",
-    "debug_waveform",
+    "detect_anomalies",
 }
 
 

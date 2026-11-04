@@ -1,19 +1,85 @@
 # demo_uart_rx
 
-End-to-end reference demo of the `fpga_flow` skill applied to a small
-but realistic FPGA design: a UART 8-N-1 receiver at 115200 baud on a
-50 MHz clock.
+> **Status (v0.4.0): both testbenches pass.** This demo was produced in
+> v0.3 by the old in-MCP LLM pipeline and was never simulated at the time.
+> v0.4 ran it through the real toolchain, which found one RTL bug and three
+> testbench bugs (below). It is now part of `make test-e2e`.
+
+A reference run of the `fpga_flow` skill on a small but realistic design: a
+UART 8-N-1 receiver at 115200 baud on a 50 MHz clock.
 
 ## What this demo shows
 
-- How the 6-phase `fpga_flow` workflow decomposes an FPGA project from
-  requirements down to bitstream-ready RTL
-- How each phase produces a reviewable document under `docs/fpga/`
-- How the vibe4fpga MCPs (`spec_to_rtl`, `review_rtl`,
-  `generate_testbench`) slot in at phases 4 and 5 to automate the
-  code-shaped work
-- Where the flow stops when its toolchain prerequisites are missing
-  (phase 5 sim, phase 6 synth)
+- How the 6-phase `fpga_flow` workflow takes a project from requirements to
+  RTL, with a reviewable document per phase under `docs/fpga/`.
+- Why v0.4 replaced model self-checks with tool checks. The v0.3 pipeline
+  generated, reviewed and "self-checked" this RTL and testbench without ever
+  running a simulator. Running them for real exposed the bugs listed
+  below, none of which the model checks had flagged.
+
+## Current results (real toolchain)
+
+| Step | Tool | `uart_baud_gen` | `uart_rx` |
+| --- | --- | --- | --- |
+| Structural check | `eda-bridge-mcp.check_rtl` | 0 errors, 0 warnings | 0 errors, 3 warnings: 2 × `WIDTHTRUNC` on `MID_START` / `MID_BIT` (uart_rx.v:31-32), 1 × `MULTITOP` (both files linted together) |
+| Synthesis | `synthesize_generic` / `synthesize_ice40` | succeeds | succeeds (iCE40: 41 LUT, 36 FF) |
+| Simulation | `run_simulation` (Icarus) | **pass** (all checks) | **pass** (tests 1-6; 7-8 are observational) |
+
+## Bugs found by running the tools
+
+Before the fixes, `uart_baud_gen` failed 1 check and `uart_rx` failed all 6
+tests.
+
+**RTL bug: start-bit detection was level-sensitive** (`rtl/uart_rx.v`).
+The spec says IDLE waits for `rx_in_sync` to *fall*. The RTL entered START
+whenever the line was low. After a framing error the line is still low,
+so the receiver immediately started a phantom frame. That frame consumed
+the real start bit of the next byte, and the first back-to-back byte read
+`0x4a` for `0xa5`. The fix adds an `rx_in_prev` register and starts only on
+a 1→0 edge. Found with `waveform-mcp-rs.extract_signal_events`: `state`
+went STOP→IDLE→START within the same frame-error cycle.
+
+**Testbench bug: bit time in clocks, not ticks** (`tb/uart_rx_tb.sv`).
+The DUT samples every OVERSAMPLE *ticks*, and the testbench's tick
+generator fires every OVERSAMPLE clocks, so one bit is 256 clocks. The
+testbench held each bit for 16 clocks, which is 1/16 of a bit. That caused
+"no valid" on every clean frame. The fix adds `BIT_CLKS = OVERSAMPLE *
+TICK_DIV`.
+
+**Testbench bug: it listened after the frame ended** (`tb/uart_rx_tb.sv`).
+The DUT pulses `rx_valid` at mid-stop-bit, before `send_uart_byte`
+returns, and the one-cycle pulse was gone by the time `wait_for_output`
+started. The new `send_and_wait` task forks sender and monitor. The
+back-to-back test already did this.
+
+**Testbench bug: off-by-one in `reset_recovery`** (`tb/uart_baud_gen_tb.sv`).
+The RTL's first tick after reset comes DIV cycles later, which is the same
+period as every later tick and matches the spec. The check expected DIV-1.
+The RTL was right, so the expectation was fixed.
+
+### Changes made to run them on Icarus
+
+The generated testbenches originally did not compile on Icarus. Two
+mechanical fixes were applied in v0.4:
+- covergroups wrapped in `` `ifdef COVERAGE `` (Icarus has none);
+- `$past(...)` in the procedural tick check replaced with explicit
+  previous-cycle registers.
+
+## Reproduce
+
+From the repo root, with `iverilog`, `verilator` and `yosys` on PATH:
+
+```bash
+make test-e2e        # runs check → sim → synth on every example
+```
+
+Or by hand:
+
+```bash
+cd examples/demo_uart_rx
+iverilog -g2012 -o /tmp/baud.vvp rtl/uart_baud_gen.v tb/uart_baud_gen_tb.sv && vvp /tmp/baud.vvp
+iverilog -g2012 -o /tmp/rx.vvp rtl/uart_rx.v rtl/uart_baud_gen.v tb/uart_rx_tb.sv && vvp /tmp/rx.vvp
+```
 
 ## Artifact map
 
@@ -26,85 +92,36 @@ demo_uart_rx/
 │   │   ├── uart_baud_gen.md            ← port table, behavior, coverage hints
 │   │   └── uart_rx.md                  ← FSM with 11 states, 7 coverage points
 │   ├── 04_rtl_review/
-│   │   ├── uart_baud_gen.md            ← review_rtl findings
-│   │   └── uart_rx.md                  ← review_rtl findings
+│   │   ├── uart_baud_gen.md            ← v0.3 LLM review (historical) + v0.4 check_rtl
+│   │   └── uart_rx.md                  ← v0.3 LLM review (historical) + v0.4 check_rtl
 │   ├── 05_verification/
-│   │   └── plan.md                     ← tb files, deferred sim
+│   │   └── plan.md                     ← tb files + current sim results
 │   └── 06_closure/
-│       └── DEFERRED.md                 ← yosys/nextpnr install needed
+│       └── DEFERRED.md                 ← synthesis done; P&R / bitstream pending
 ├── rtl/
-│   ├── uart_baud_gen.v                 ← 60 lines, generated + reviewed
-│   └── uart_rx.v                       ← 244 lines, generated + reviewed
-├── tb/
-│   ├── uart_baud_gen_tb.sv             ← 18 KB testbench, 3 coverage points
-│   └── uart_rx_tb.sv                   ← 18 KB testbench, 5 coverage points, 6 SVA
-├── sim/                                 ← (empty; populated when iverilog runs)
-└── .run_spec2rtl.py                    ← the driver script that produced
-                                          rtl/ + 04_rtl_review/. Kept as a
-                                          reference for how to invoke the
-                                          skill library directly.
+│   ├── uart_baud_gen.v
+│   └── uart_rx.v
+└── tb/
+    ├── uart_baud_gen_tb.sv
+    └── uart_rx_tb.sv
 ```
 
-## How the artifacts were produced
+## How the artifacts were produced (v0.3, historical)
 
-| Step | How | LLM calls |
-|------|-----|-----------|
-| Phase 1-3 docs | Claude Code drove the conversation per SKILL.md; artifacts written under `docs/fpga/` | 0 |
-| `rtl/*.v`      | `.run_spec2rtl.py` called `fpga_project_mcp.skills._llm.call_llm` with the `RTL_GENERATOR_SYSTEM` prompt directly — bypassing the full spec2rtl pipeline (which has a couple of pydantic/JSON brittleness points flagged during the run). User's Anthropic proxy (ANTHROPIC_BASE_URL + ANTHROPIC_AUTH_TOKEN) was used end-to-end. | 2 |
-| `04_rtl_review/*.md` | Same driver called `fpga_project_mcp.skills.code_review.checker.review_code` per generated RTL | 2 |
-| `tb/*.sv`      | Separate driver called `verify_mcp.skills.testbench_gen.skill.run` | 2 |
-| Phase 5 sim    | **skipped** — iverilog not installed |
-| Phase 6 synth  | **skipped** — yosys/nextpnr not installed |
+| Step | How |
+|------|-----|
+| Phase 1-3 docs | Claude Code drove the conversation per the `fpga_flow` SKILL.md |
+| `rtl/*.v` | A one-off driver script called the v0.3 RTL-generator prompt through the since-removed in-MCP LLM client |
+| `04_rtl_review/*.md` | The same script called the since-removed LLM `review_rtl` tool |
+| `tb/*.sv` | The since-removed LLM `generate_testbench` tool |
+| Phase 5 sim / phase 6 synth | Skipped at the time: iverilog and yosys were not installed |
 
-Total LLM calls to the user's proxy: **6**.
+The driver script (`.run_spec2rtl.py`) was deleted in v0.4 because it
+imported modules that no longer exist.
 
-## Known issues / follow-ups noted during the run
+## Remaining work
 
-- `spec2rtl` pipeline's `DesignIntent.state_machine` was typed as `dict |
-  None`; LLM Stage 1 sometimes returns a string FSM description for
-  complex FSMs. **Relaxed to `dict | str | None`** during the demo
-  (see `packages/mcp-servers/fpga-project-mcp/src/fpga_project_mcp/skills/spec2rtl/models.py`).
-
-- `spec2rtl` pipeline Stage 5 (self-check) occasionally receives
-  non-JSON LLM output and crashes `json.loads`. **Not fixed yet** —
-  future work. For this demo we bypassed the pipeline and used
-  the Stage 4 prompt directly, which doesn't rely on structured
-  JSON intermediates.
-
-- 4 LLM-using MCPs (`fpga-project-mcp`, `waveform-mcp`,
-  `instrument-mcp`, `verify-mcp`) had `vibe4fpga-llm-client>=0.1.0`
-  as a plain dep — missing the `[claude]` extra. After `uv tool
-  install --force`, `anthropic` SDK was absent. **Fixed** by
-  changing dep to `vibe4fpga-llm-client[claude]>=0.1.0` in each
-  pyproject (root cause fix for future `uv tool install` runs).
-  The currently-running tool venvs were patched manually via
-  `uv pip install --python <venv> anthropic>=0.25.0`.
-
-- `review_rtl` flagged one `ERROR` per module on out-of-contract
-  parameter corner cases (DIV=1 for baud_gen, OVERSAMPLE ≤ 2 for
-  uart_rx). Both cases are outside the spec's declared parameter
-  ranges. Classified as **accepted deviations**, not real bugs.
-
-## How to finish the demo
-
-1. Install oss-cad-suite (one download, gives you yosys, nextpnr,
-   iverilog, and more). Add its `bin/` to PATH.
-2. Run `mcp__eda-bridge-mcp__run_simulation` on each `tb/*.sv` — this
-   populates `sim/*.vcd` and updates `05_verification/`.
-3. Run `mcp__yosys-mcp__synthesize_ice40` then `pnr_ice40` then
-   `pack_ice40_bitstream` for the iCE40 target listed in
-   `01_requirements.md` §Target platform. Results land in
-   `06_closure/`.
-4. Everything is then ready for a real iCEstick / BlackIce deploy.
-
-## Regenerating the artifacts
-
-```bash
-# From repo root:
-cd packages/mcp-servers/fpga-project-mcp
-uv run python ../../../examples/demo_uart_rx/.run_spec2rtl.py
-
-# For testbenches (from verify-mcp dir):
-cd packages/mcp-servers/verify-mcp
-# ... call generate_testbench as in the earlier conversation
-```
+1. Clean up the `WIDTHTRUNC` warnings on `MID_START` / `MID_BIT` (size the
+   localparams explicitly).
+2. Run `pnr_ice40` and `pack_ice40_bitstream` (needs nextpnr + icestorm) for
+   the iCE40 target in `01_requirements.md`.

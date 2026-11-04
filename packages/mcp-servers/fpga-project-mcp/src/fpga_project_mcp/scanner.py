@@ -1,6 +1,25 @@
-"""RTL file scanner — walks project directory and extracts module structure.
+"""RTL file scanner — walks a project directory and extracts module structure.
 
-Supports: Verilog (.v), SystemVerilog (.sv), VHDL (.vhd/.vhdl)
+Parsing is done with `pyslang <https://sv-lang.com>`_ (the slang SystemVerilog
+front-end), so module/port/instance extraction works on a real syntax tree:
+
+* instantiations inside ``generate`` blocks are found;
+* parameterised instances (``foo #(.W(8)) u_foo (...)``) resolve to ``foo``;
+* the preprocessor runs, so ```define`` / ```ifdef`` / ```include`` behave as a
+  simulator would with no extra defines (``ifdef``-disabled code is ignored);
+* ``interface`` / ``package`` / ``program`` declarations are not reported as
+  modules, and interface instances are not reported as module instances;
+* several modules per file are each attributed their own instances.
+
+Supported extensions: ``.v``, ``.sv``, ``.vh``, ``.svh``. VHDL is **not**
+supported.
+
+Each file is parsed on its own (no elaboration). Directories containing
+``.vh`` / ``.svh`` headers are added as include directories so that shared
+``define`` headers resolve. Files with lexer/parser errors are skipped and
+listed in ``ScanResult.parse_errors``; preprocessor problems (missing include,
+undefined macro) are reported in ``ScanResult.warnings`` and the file is still
+scanned.
 """
 
 from __future__ import annotations
@@ -10,60 +29,20 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
-RTL_EXTENSIONS = {".v", ".sv", ".vhd", ".vhdl"}
+import pyslang
+from pyslang.syntax import SyntaxKind, SyntaxTree
 
-# ── Regex patterns ────────────────────────────────────────────────────────────
-# Match module declaration; only the keyword + name. Robust against multi-line
-# `#( parameter [(W-1):0] ... )` blocks that defeat a regex with `[^)]*`.
-MODULE_DECL_RE = re.compile(r"^[ \t]*module\s+(\w+)\b", re.MULTILINE)
+RTL_EXTENSIONS = {".v", ".sv", ".vh", ".svh"}
+HEADER_EXTENSIONS = {".vh", ".svh"}
 
-# Wire/reg/logic declarations: wire [W-1:0] signal_name
-SIGNAL_DECL_RE = re.compile(
-    r"^\s*(?:wire|reg|logic|input|output|inout)\s+"
-    r"(?:(?:signed|unsigned)\s+)?(?:\[[^\]]+\]\s+)?(\w+)\s*[;,)]",
-    re.MULTILINE,
-)
-# Module instantiation: `<inst_type> [#(...)] <inst_name> (`
-# Anchored on leading whitespace (any indent, tabs OK). Parameter block is
-# pre-stripped by `_strip_inst_param_blocks` before this regex runs.
-MODULE_INST_RE = re.compile(
-    r"^[ \t]+(\w+)\s+(\w+)\s*\(",
-    re.MULTILINE,
-)
+_FATAL_SUBSYSTEMS = {
+    pyslang.DiagSubsystem.Lexer,
+    pyslang.DiagSubsystem.Parser,
+}
 
-# Strip Verilog `//` line and `/* ... */` block comments.
-_COMMENT_RE = re.compile(r"//[^\n]*|/\*.*?\*/", re.DOTALL)
+_MAX_ERRORS_PER_FILE = 5
+_DIAG_LINE_RE = re.compile(r":\d+:\d+: (error|warning): ")
 
-
-def _strip_comments(text: str) -> str:
-    return _COMMENT_RE.sub(" ", text)
-
-
-def _strip_inst_param_blocks(text: str) -> str:
-    """Erase `#( ... balanced ... )` blocks so the instantiation regex doesn't
-    have to cope with nested parens inside parameter expressions like
-    ``parameter [(WIDTH-1):0]``.
-    """
-    out = []
-    i = 0
-    n = len(text)
-    while i < n:
-        if text[i] == "#" and i + 1 < n and text[i + 1] == "(":
-            depth = 1
-            j = i + 2
-            while j < n and depth > 0:
-                c = text[j]
-                if c == "(":
-                    depth += 1
-                elif c == ")":
-                    depth -= 1
-                j += 1
-            out.append(" ")  # collapse the whole block to one space
-            i = j
-        else:
-            out.append(text[i])
-            i += 1
-    return "".join(out)
 
 # ── Data models ───────────────────────────────────────────────────────────────
 
@@ -74,6 +53,7 @@ class ModuleInfo:
     line: int
     signals: list[str] = field(default_factory=list)
     instantiates: list[str] = field(default_factory=list)  # child module names
+    ports: list[dict] = field(default_factory=list)  # {name, direction, width_text}
 
 
 @dataclass
@@ -83,6 +63,96 @@ class ScanResult:
     module_count: int
     modules: dict[str, ModuleInfo]
     files: list[str]
+    parse_errors: list[dict] = field(default_factory=list)  # {file, errors}
+    warnings: list[dict] = field(default_factory=list)  # {file, messages}
+
+
+# ── Syntax-tree helpers ───────────────────────────────────────────────────────
+
+def _nodes(seq) -> list:
+    """Drop separator tokens from a slang SeparatedSyntaxList."""
+    return [n for n in seq if hasattr(n, "kind") and not hasattr(n, "valueText")]
+
+
+def _dims_text(data_type) -> str:
+    if data_type is None or not hasattr(data_type, "dimensions"):
+        return ""
+    return "".join(str(d).strip() for d in data_type.dimensions)
+
+
+def _header_direction(header) -> str:
+    direction = getattr(header, "direction", None)
+    return direction.valueText if direction is not None else ""
+
+
+def _ansi_ports(module) -> list[dict]:
+    port_list = module.header.ports
+    if port_list is None or port_list.kind != SyntaxKind.AnsiPortList:
+        return []
+    ports: list[dict] = []
+    last_dir = ""
+    last_width = ""
+    for p in _nodes(port_list.ports):
+        if p.kind != SyntaxKind.ImplicitAnsiPort:
+            continue
+        header = p.header
+        direction = _header_direction(header)
+        width = _dims_text(getattr(header, "dataType", None))
+        if direction:
+            last_dir, last_width = direction, width
+        else:
+            # `input [3:0] a, b` — `b` inherits direction and type.
+            direction = last_dir
+            width = width or last_width
+        ports.append({
+            "name":       p.declarator.name.valueText,
+            "direction":  direction,
+            "width_text": width,
+        })
+    return ports
+
+
+def _declarator_names(node) -> list[str]:
+    return [
+        d.name.valueText
+        for d in _nodes(getattr(node, "declarators", []))
+        if hasattr(d, "name")
+    ]
+
+
+def _collect_module_body(module) -> tuple[list[dict], list[str], list[str]]:
+    """Return (non-ANSI ports, declared signal names, instantiated type names)."""
+    non_ansi_ports: list[dict] = []
+    signals: list[str] = []
+    inst_types: list[str] = []
+
+    def visit(node):
+        kind = node.kind
+        if kind == SyntaxKind.PortDeclaration:
+            header = node.header
+            for name in _declarator_names(node):
+                non_ansi_ports.append({
+                    "name":       name,
+                    "direction":  _header_direction(header),
+                    "width_text": _dims_text(getattr(header, "dataType", None)),
+                })
+        elif kind in (SyntaxKind.NetDeclaration, SyntaxKind.DataDeclaration):
+            signals.extend(_declarator_names(node))
+        elif kind == SyntaxKind.HierarchyInstantiation:
+            inst_types.append(node.type.valueText)
+
+    for member in module.members:
+        member.visit(visit)
+    return non_ansi_ports, signals, inst_types
+
+
+def _diag_messages(source_manager, diags) -> list[str]:
+    text = pyslang.DiagnosticEngine.reportAll(source_manager, diags)
+    # reportAll emits "path:line:col: error: msg" followed by source excerpt lines.
+    return [
+        line for line in text.splitlines()
+        if _DIAG_LINE_RE.search(line)
+    ][:_MAX_ERRORS_PER_FILE]
 
 
 # ── Core scanner ──────────────────────────────────────────────────────────────
@@ -91,73 +161,73 @@ def scan(project_path: str) -> ScanResult:
     """Scan RTL file tree, extract module declarations and instantiation graph."""
     root = Path(project_path)
     files = sorted(
-        f for f in root.rglob("*") if f.suffix.lower() in RTL_EXTENSIONS
+        f for f in root.rglob("*")
+        if f.is_file() and f.suffix.lower() in RTL_EXTENSIONS
     )
 
-    # Pass 1: collect module declarations
-    modules: dict[str, ModuleInfo] = {}
-    file_module_map: dict[str, str] = {}  # file_path → primary module name
-
-    for fp in files:
-        try:
-            content = fp.read_text(errors="replace")
-        except OSError:
-            continue
-
-        stripped = _strip_comments(content)
-        for m in MODULE_DECL_RE.finditer(stripped):
-            mod_name = m.group(1)
-            line_no = stripped[: m.start()].count("\n") + 1
-            signals = [s.group(1) for s in SIGNAL_DECL_RE.finditer(stripped)]
-            info = ModuleInfo(
-                name=mod_name,
-                file_path=str(fp),
-                line=line_no,
-                signals=signals,
-            )
-            modules[mod_name] = info
-            file_module_map.setdefault(str(fp), mod_name)
-
-    known_modules = set(modules.keys())
-
-    # Pass 2: resolve instantiations
-    # Keywords that look like module names but aren't instantiations
-    HDL_KEYWORDS = {
-        "module", "endmodule", "if", "else", "begin", "end", "for", "while",
-        "always", "always_ff", "always_comb", "always_latch", "initial",
-        "assign", "wire", "reg", "logic", "input", "output", "inout",
-        "parameter", "localparam", "generate", "endgenerate", "genvar",
-        "case", "endcase", "casez", "casex", "function", "endfunction",
-        "task", "endtask", "return", "typedef", "enum", "struct", "union",
-        "package", "endpackage", "import", "export", "interface",
-        "endinterface", "modport", "class", "endclass", "extends",
-        "implements", "virtual", "extern", "automatic", "static", "const",
-        "ref", "default", "defparam", "specify", "endspecify",
+    source_manager = pyslang.SourceManager()
+    include_dirs = {
+        str(f.parent) for f in files if f.suffix.lower() in HEADER_EXTENSIONS
     }
+    for inc_dir in sorted(include_dirs):
+        source_manager.addUserDirectories(inc_dir)
+
+    modules: dict[str, ModuleInfo] = {}
+    raw_instances: dict[str, list[str]] = {}
+    parse_errors: list[dict] = []
+    warnings: list[dict] = []
 
     for fp in files:
+        if fp.suffix.lower() in HEADER_EXTENSIONS:
+            continue  # headers are pulled in via `include, not parsed standalone
         try:
-            content = fp.read_text(errors="replace")
-        except OSError:
+            tree = SyntaxTree.fromFile(str(fp), source_manager)
+        except Exception as exc:  # unreadable file, encoding issue
+            parse_errors.append({"file": str(fp), "errors": [str(exc)]})
             continue
 
-        parent_name = file_module_map.get(str(fp))
-        if not parent_name or parent_name not in modules:
+        fatal, soft = [], []
+        for d in tree.diagnostics:
+            is_fatal = d.isError() and d.code.getSubsystem() in _FATAL_SUBSYSTEMS
+            (fatal if is_fatal else soft).append(d)
+        if fatal:
+            parse_errors.append({
+                "file":   str(fp),
+                "errors": _diag_messages(source_manager, fatal),
+            })
             continue
+        if soft:
+            warnings.append({
+                "file":     str(fp),
+                "messages": _diag_messages(source_manager, soft),
+            })
 
-        cleaned = _strip_inst_param_blocks(_strip_comments(content))
+        for member in tree.root.members:
+            if member.kind != SyntaxKind.ModuleDeclaration:
+                continue
+            name = member.header.name.valueText
+            line = source_manager.getLineNumber(member.header.name.location)
+            non_ansi_ports, body_signals, inst_types = _collect_module_body(member)
+            ports = _ansi_ports(member) or non_ansi_ports
+            port_names = [p["name"] for p in ports]
+            signals = port_names + [s for s in body_signals if s not in port_names]
+            modules[name] = ModuleInfo(
+                name=name,
+                file_path=str(fp),
+                line=line,
+                signals=signals,
+                ports=ports,
+            )
+            raw_instances[name] = inst_types
 
+    # Resolve instance types against the set of known modules. Interfaces,
+    # vendor primitives and undeclared cells are dropped.
+    for name, inst_types in raw_instances.items():
         seen: set[str] = set()
-        for m in MODULE_INST_RE.finditer(cleaned):
-            module_type = m.group(1)
-            if (
-                module_type in known_modules
-                and module_type != parent_name
-                and module_type not in HDL_KEYWORDS
-                and module_type not in seen
-            ):
-                modules[parent_name].instantiates.append(module_type)
-                seen.add(module_type)
+        for t in inst_types:
+            if t in modules and t != name and t not in seen:
+                modules[name].instantiates.append(t)
+                seen.add(t)
 
     return ScanResult(
         project_path=project_path,
@@ -165,6 +235,8 @@ def scan(project_path: str) -> ScanResult:
         module_count=len(modules),
         modules=modules,
         files=[str(f) for f in files],
+        parse_errors=parse_errors,
+        warnings=warnings,
     )
 
 
@@ -177,12 +249,15 @@ def to_dict(result: ScanResult) -> dict:
             name: {
                 "file": info.file_path,
                 "line": info.line,
+                "ports": info.ports,
                 "signals": info.signals[:50],  # cap to avoid huge payloads
                 "instantiates": info.instantiates,
             }
             for name, info in result.modules.items()
         },
         "files": result.files,
+        "parse_errors": result.parse_errors,
+        "warnings": result.warnings,
     }
 
 
@@ -222,7 +297,7 @@ def build_hierarchy(scan_result: ScanResult, top_module: str | None = None) -> d
 
 
 def search_signal(scan_result: ScanResult, signal_name: str) -> list[dict]:
-    """Cross-file search for signal definitions and references."""
+    """Cross-file search for signal definitions and references (text match)."""
     results = []
     pattern = re.compile(rf"\b{re.escape(signal_name)}\b")
 
@@ -247,25 +322,24 @@ def search_signal(scan_result: ScanResult, signal_name: str) -> list[dict]:
 def analyze_naming_conventions(scan_result: ScanResult) -> dict:
     """Statistical naming convention analysis with confidence scores.
 
-    Only returns conventions where confidence > 0.70.
+    Only returns conventions where confidence > 0.70. Clock/reset naming is
+    counted over the syntax-tree signal lists (ports + declarations), not raw
+    text, so comments and strings no longer skew the result.
     """
     conventions: dict = {}
+    all_signals = [s for info in scan_result.modules.values() for s in info.signals]
 
-    # ── Clock signal naming ───────────────────────────────────────────────────
+    # ── Clock / reset signal naming ───────────────────────────────────────────
     clk_counter: Counter = Counter()
     rst_counter: Counter = Counter()
-
-    for fp_str in scan_result.files:
-        fp = Path(fp_str)
-        try:
-            content = fp.read_text(errors="replace")
-        except OSError:
-            continue
-
-        for m in re.finditer(r"\b(clk\w*|clock\w*)\b", content, re.IGNORECASE):
-            clk_counter[m.group(1).lower()] += 1
-        for m in re.finditer(r"\b(rst\w*|reset\w*|arst\w*|nrst\w*)\b", content, re.IGNORECASE):
-            rst_counter[m.group(1).lower()] += 1
+    for sig in all_signals:
+        low = sig.lower()
+        if re.match(r"^(clk|clock)", low) or re.search(r"_(clk|clock)$", low):
+            clk_counter[low] += 1
+        if re.match(r"^(rst|reset|arst|nrst)", low) or re.search(
+            r"_(rst|reset)(_n)?$", low
+        ):
+            rst_counter[low] += 1
 
     if clk_counter:
         top, count = clk_counter.most_common(1)[0]
@@ -284,7 +358,6 @@ def analyze_naming_conventions(scan_result: ScanResult) -> dict:
     if len(mod_names) >= 3:
         prefix_counter: Counter = Counter()
         for name in mod_names:
-            # Look for common 2-3 char prefixes separated by _ or lowercase boundary
             m = re.match(r"^([a-z]{2,4}_)", name)
             if m:
                 prefix_counter[m.group(1)] += 1
@@ -292,10 +365,11 @@ def analyze_naming_conventions(scan_result: ScanResult) -> dict:
             top, count = prefix_counter.most_common(1)[0]
             conf = count / len(mod_names)
             if conf > 0.70:
-                conventions["module_prefix"] = {"pattern": top, "confidence": round(conf, 2)}
+                conventions["module_prefix"] = {
+                    "pattern": top, "confidence": round(conf, 2),
+                }
 
     # ── Signal suffix patterns (e.g., _r for registered, _n for active-low) ──
-    all_signals = [s for info in scan_result.modules.values() for s in info.signals]
     if all_signals:
         suffix_counter: Counter = Counter()
         for sig in all_signals:
@@ -306,6 +380,8 @@ def analyze_naming_conventions(scan_result: ScanResult) -> dict:
             top, count = suffix_counter.most_common(1)[0]
             conf = count / len(all_signals)
             if conf > 0.70:
-                conventions["signal_suffix"] = {"pattern": top, "confidence": round(conf, 2)}
+                conventions["signal_suffix"] = {
+                    "pattern": top, "confidence": round(conf, 2),
+                }
 
     return conventions

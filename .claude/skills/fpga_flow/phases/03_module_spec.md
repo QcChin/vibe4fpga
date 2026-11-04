@@ -4,7 +4,7 @@
 > module name: `docs/fpga/03_module_specs/<module_name>.md`.
 > 
 > This is the last phase before code. When this is approved, Phase 4 will
-> feed this verbatim into `spec_to_rtl`.
+> write RTL directly from this spec (the `spec2rtl` skill).
 
 ## Source of truth
 - `docs/fpga/02_architecture.md` §Top-level module list row for this module
@@ -103,7 +103,7 @@ If combinational + registered:
 - Any false paths: {{list or "none"}}
 
 ## Verification hints (populates Phase 5)
-Coverage points that Phase 5's `generate_testbench` should target.
+Coverage points the Phase 5 testbench must exercise (`testbench_gen` skill).
 
 - **Covpt-1**: {{e.g. "reset recovery — apply reset during active
   receive, verify return to IDLE"}}

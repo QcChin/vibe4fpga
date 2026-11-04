@@ -1,8 +1,8 @@
 [package]
 name = "waveform-mcp-rs"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
-description = "MCP server for VCD/FST waveform analysis, written in Rust. Exposes 7 tools: parse / summarize / extract / get_signal_stats / decode_axi / map_signal_to_rtl / debug_waveform (last is LLM-backed)."
+description = "MCP server for VCD/FST waveform analysis, written in Rust. Exposes 7 deterministic tools: parse / summarize / extract / get_signal_stats / decode_axi / map_signal_to_rtl / detect_anomalies. No LLM calls."
 license = "MIT"
 
 [[bin]]
@@ -19,5 +19,4 @@ vcd = "0.7"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 regex = "1"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 walkdir = "2"

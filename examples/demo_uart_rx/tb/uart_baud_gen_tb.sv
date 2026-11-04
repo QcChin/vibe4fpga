@@ -63,6 +63,7 @@ module tb_uart_baud_gen;
     // =========================================================================
     // Covergroup
     // =========================================================================
+`ifdef COVERAGE  // covergroups need a commercial simulator (not Icarus)
     covergroup cg_baud_gen @(posedge clk);
         // Coverpoint for tick output
         cp_tick: coverpoint tick {
@@ -87,6 +88,7 @@ module tb_uart_baud_gen;
     endgroup
 
     cg_baud_gen cg_inst;
+`endif
 
     // =========================================================================
     // SVA Assertions (simulation always blocks)
@@ -95,9 +97,17 @@ module tb_uart_baud_gen;
     // Assertion 1: tick is a single-cycle pulse
     // After tick is high, next cycle it must be low (unless counter wraps again,
     // which can't happen since DIV >= 1 and counter resets)
+    // Previous-cycle copies (Icarus has no $past outside concurrent SVA).
+    reg tick_q  = 1'b0;
+    reg rst_n_q = 1'b0;
+    always @(posedge clk) begin
+        tick_q  <= tick;
+        rst_n_q <= rst_n;
+    end
+
     always @(posedge clk) begin
         if (rst_n) begin
-            if ($past(tick, 1) && rst_n && $past(rst_n, 1)) begin
+            if (tick_q && rst_n && rst_n_q) begin
                 if (tick !== 1'b0) begin
                     // Only valid if DIV > 1 (if DIV==1, tick is always high)
                     if (DIV > 1) begin
@@ -163,7 +173,9 @@ module tb_uart_baud_gen;
         last_tick_cycle = 0;
         tick_high_cycles = 0;
 
+        `ifdef COVERAGE
         cg_inst = new();
+        `endif
 
         rst_n = 1'b0;
 
@@ -325,13 +337,17 @@ module tb_uart_baud_gen;
             end
 
             if (cycles_after_rst >= 0) begin
-                // cycles_after_rst should be DIV-1 (we count from 1st posedge after rst)
-                if (cycles_after_rst == (DIV - 1)) begin
+                // After reset the counter is 0. It reaches DIV-1 on posedge
+                // DIV-1 and `tick` is registered on posedge DIV. The loop
+                // starts counting after the first posedge, so the expected
+                // count is DIV-1 + 1 = DIV (same period the Phase 2 check
+                // measures between ticks).
+                if (cycles_after_rst == DIV) begin
                     $display("PASS [reset_recovery]: First tick after reset at cycle %0d (expected %0d)",
-                             cycles_after_rst, DIV-1);
+                             cycles_after_rst, DIV);
                 end else begin
                     $display("FAIL [reset_recovery]: First tick at cycle %0d, expected %0d",
-                             cycles_after_rst, DIV-1);
+                             cycles_after_rst, DIV);
                     errors = errors + 1;
                 end
             end
@@ -455,7 +471,9 @@ module tb_uart_baud_gen;
         // Results
         // =====================================================================
         $display("\n=== TEST COMPLETE ===");
+        `ifdef COVERAGE
         $display("Coverage: %0.1f%%", cg_inst.get_coverage());
+        `endif
 
         if (errors == 0) begin
             $display("RESULT: ALL TESTS PASSED");

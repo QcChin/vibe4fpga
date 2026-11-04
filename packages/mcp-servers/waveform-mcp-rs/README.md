@@ -1,8 +1,8 @@
 # waveform-mcp-rs
 
-Rust-native MCP server for VCD/FST waveform file analysis. Lower-latency
-sibling of the Python [`waveform-mcp`](../waveform-mcp/); same four tools,
-multi-level compression, no LLM calls.
+Rust-native MCP server for VCD/FST waveform file analysis: seven
+deterministic tools, multi-level compression, no LLM calls. Root-cause
+reasoning over the returned anomalies is left to the host agent.
 
 ## Overview
 
@@ -17,7 +17,10 @@ Codex CLI, OpenCode).
 | `parse_waveform` | Parse a VCD/FST file; return format, duration, signals, detected clocks. |
 | `extract_signal_events` | L1-compressed time-value events for signals in a time window (stable regions collapsed). |
 | `get_signal_stats` | Transition count, first/last event time, clock detection, value distribution for one signal. |
-| `summarize_waveform` | LLM-friendly structured summary: clocks, most-active signals, full signal list. |
+| `summarize_waveform` | Compact structured summary: clocks, most-active signals, full signal list. |
+| `decode_axi` | AXI4 5-channel handshake decoder; reports transactions and protocol violations. |
+| `map_signal_to_rtl` | Reverse-map a hierarchical sim signal to its RTL source file/line. |
+| `detect_anomalies` | Run 5 deterministic detectors (glitch, X/Z, CDC, AXI, handshake timeout). Returns indexed anomalies, inferred clock period/signals, metadata summary, and a token-budgeted event narrative. |
 
 An 8-entry LRU cache keyed on `file_path` avoids re-parsing large dumps
 across repeated tool calls.
@@ -75,13 +78,15 @@ command = "waveform-mcp-rs"
 { "mcp": { "waveform-rs": { "type": "stdio", "command": ["waveform-mcp-rs"] } } }
 ```
 
-There are no host skill surfaces generated for this MCP — `skill.yaml`
-declares `skills: []` because the tools are pure parsing, not LLM
-pipelines.
+`skill.yaml` declares one host-side skill, `waveform_debug`
+([`skills/waveform_debug.md`](skills/waveform_debug.md)). It tells the host
+model to run `detect_anomalies`, inspect each finding with
+`extract_signal_events` and `map_signal_to_rtl`, and explain the root cause
+itself. The binary makes no LLM calls.
 
 ## Tools
 
-All four tools above are already documented in the Overview table; see
+All seven tools above are already documented in the Overview table; see
 `src/main.rs` `list_tools` for the authoritative JSON schemas. Quick
 reference:
 

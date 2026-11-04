@@ -1,7 +1,7 @@
 name: Release
 
 # Triggered by pushing a tag like `v0.2.0` or by manual dispatch.
-# Publishes 10 Python wheels to PyPI via OIDC trusted publishing and
+# Publishes 5 Python wheels (+3 deprecation tombstones) to PyPI via OIDC trusted publishing and
 # attaches Rust binaries for 2 targets to a GitHub Release.
 #
 # First-time setup is documented in docs/releasing.md.
@@ -47,7 +47,7 @@ jobs:
             exit 1
           fi
 
-  # ── Build + publish the 10 Python wheels ───────────────────────────────────
+  # ── Build + publish the 5 Python wheels + 3 tombstones ───────────────────────────────────
   python-build:
     name: Build ${{ matrix.package }}
     needs: preflight
@@ -56,16 +56,15 @@ jobs:
       fail-fast: false
       matrix:
         package:
-          - shared/llm-client
           - shared/platform
           - mcp-servers/fpga-project-mcp
           - mcp-servers/eda-bridge-mcp
-          - mcp-servers/waveform-mcp
           - mcp-servers/instrument-mcp
           - mcp-servers/datasheet-mcp
-          - mcp-servers/quartus-mcp
-          - mcp-servers/yosys-mcp
-          - mcp-servers/verify-mcp
+          # Final tombstone releases for the names merged into eda-bridge-mcp.
+          - deprecated/yosys-mcp
+          - deprecated/quartus-mcp
+          - deprecated/vibe4fpga-verify-mcp
 
     steps:
       - uses: actions/checkout@v4
@@ -123,16 +122,15 @@ jobs:
       max-parallel: 4
       matrix:
         package:
-          - shared/llm-client
           - shared/platform
           - mcp-servers/fpga-project-mcp
           - mcp-servers/eda-bridge-mcp
-          - mcp-servers/waveform-mcp
           - mcp-servers/instrument-mcp
           - mcp-servers/datasheet-mcp
-          - mcp-servers/quartus-mcp
-          - mcp-servers/yosys-mcp
-          - mcp-servers/verify-mcp
+          # Final tombstone releases for the names merged into eda-bridge-mcp.
+          - deprecated/yosys-mcp
+          - deprecated/quartus-mcp
+          - deprecated/vibe4fpga-verify-mcp
 
     steps:
       - name: Download build artefact
@@ -218,6 +216,15 @@ jobs:
           path:    rust-artefacts
           merge-multiple: true
 
+      - name: Substitute version into install scripts
+        run: |
+          set -e
+          tag="${GITHUB_REF_NAME}"
+          mkdir -p release-assets
+          sed "s|__VIBE4FPGA_VERSION__|$tag|g" scripts/install.sh  > release-assets/install.sh
+          sed "s|__VIBE4FPGA_VERSION__|$tag|g" scripts/install.ps1 > release-assets/install.ps1
+          chmod +x release-assets/install.sh
+
       - name: Create release + attach assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -227,30 +234,52 @@ jobs:
           gh release create "$tag" \
             --title "$tag" \
             --notes-file <(cat <<'NOTES'
-          ## Install
+          ## Install (end user, no clone)
 
-          ### Python MCPs (9 packages)
           ```bash
-          uv tool install fpga-project-mcp
-          uv tool install eda-bridge-mcp
-          # ...repeat for the MCPs you need.
+          # macOS / Linux
+          curl -fsSL https://github.com/QcChin/vibe4fpga/releases/latest/download/install.sh | sh
+
+          # Windows (PowerShell)
+          irm https://github.com/QcChin/vibe4fpga/releases/latest/download/install.ps1 | iex
           ```
 
-          ### Rust MCP
-          Download the appropriate archive below, extract, and put
-          `waveform-mcp-rs` on your PATH. Or install from source:
+          Pin this exact release with `VIBE4FPGA_VERSION=$tag` in front of the curl.
+
+          The installer pulls Python MCPs from PyPI, downloads the Rust binary
+          below (no Rust toolchain needed on your machine), and merges entries
+          into Claude Code / Codex / OpenCode configs that it finds.
+
+          ### Manual install
+
+          Python MCPs (PyPI):
           ```bash
-          cargo install --git https://github.com/naspter/vibe4fpga waveform-mcp-rs
+          uv tool install fpga-project-mcp eda-bridge-mcp instrument-mcp datasheet-mcp
           ```
+
+          Rust MCP: download the archive below for your platform, extract, drop
+          `waveform-mcp-rs` on PATH. Or from source:
+          ```bash
+          cargo install --git https://github.com/QcChin/vibe4fpga waveform-mcp-rs
+          ```
+
+          v0.4 folded `yosys-mcp`, `quartus-mcp` and `vibe4fpga-verify-mcp` into
+          `eda-bridge-mcp` and removed every in-MCP LLM call (no API key needed).
+          Those three names get a final 0.4.0 tombstone release whose command
+          only prints migration steps. Uninstall them with `uv tool uninstall
+          yosys-mcp quartus-mcp vibe4fpga-verify-mcp` and drop their entries
+          from your host config.
 
           ## Configure your agent host
 
-          Ready-to-paste snippets for Claude Code / Codex / OpenCode are at
-          [`configs/`](../tree/$tag/configs) in the source tree. See the
-          integration guides under [`docs/`](../tree/$tag/docs).
+          Ready-to-paste snippets for Claude Code / Codex / OpenCode are
+          attached below and live under [`configs/`](../tree/$tag/configs)
+          in the source tree.
           NOTES
             ) \
             rust-artefacts/*.zip rust-artefacts/*.tar.gz \
+            release-assets/install.sh \
+            release-assets/install.ps1 \
             configs/claude-mcp-config.json \
             configs/codex-config.toml \
             configs/opencode-mcp-config.yaml

@@ -66,7 +66,7 @@ setx QUARTUS_ROOTDIR "C:\intelFPGA_lite\23.1\quartus"
 setx QUARTUS_SH "C:\intelFPGA_lite\23.1\quartus\bin64\quartus_sh.exe"
 ```
 
-`quartus-mcp` 启动时检测 Pro vs Lite 版本，通过 `quartus_environment` 工具暴露。要是这个工具汇报 `Unknown`，先在终端验证 `quartus_sh --version` 能正常跑。
+`eda-bridge-mcp` 通过 `quartus_environment` 工具检测 Quartus 版本（Pro / Lite / Standard）。要是这个工具汇报 `Unknown`，先在终端验证 `quartus_sh --version` 能正常跑。
 
 ## Yosys / nextpnr / icepack
 

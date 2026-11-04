@@ -1,7 +1,7 @@
 # Phase 3 — Module spec: `uart_baud_gen`
 
 > Populated 2026-05-05 by the `fpga_flow` skill.
-> **Status: approved.** Fed into Phase 4's `spec_to_rtl`.
+> **Status: approved.** Fed into Phase 4 (in v0.3, the since-removed LLM `spec_to_rtl` tool).
 
 ## Source of truth
 - `02_architecture.md` §Top-level module list — uart_baud_gen row
@@ -68,7 +68,7 @@ cycles per period; adjust in implementation to match exact rate).
   responsibility to ensure the resulting error is within budget
   (NF-2).
 - **Parameter out of range** (e.g. OVERSAMPLE=1): not enforced in
-  hardware; caller contract says don't do that. `spec_to_rtl` should
+  hardware; caller contract says don't do that. The RTL should
   NOT emit runtime checks for this.
 - **Reset asserted mid-count**: counter clears to 0 immediately (sync
   reset on next posedge clk), tick falls to 0 on same edge.

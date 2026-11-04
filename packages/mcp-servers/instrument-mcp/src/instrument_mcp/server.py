@@ -1,19 +1,21 @@
 """instrument-mcp — Measurement Instrument Access MCP Server.
 
-Exposes 7 I/O + analysis tools plus 1 LLM-backed skill tool:
+Exposes 8 deterministic tools (no LLM calls):
 
-Waveform I/O (no LLM required):
+Waveform I/O:
     read_csv_waveform           — parse oscilloscope CSV export
     compute_fft_tool            — spectral analysis of a CSV waveform
     list_visa_instruments       — enumerate VISA-accessible instruments
     connect_instrument          — SCPI *IDN? handshake
     capture_live_waveform       — live-capture a waveform via SCPI
-    align_with_simulation       — cross-correlate sim (VCD) vs. measurement
+    align_with_simulation       — cross-correlate sim arrays vs. measurement CSV
     classify_differences_tool   — 7-category diff classifier (pure numpy)
 
-LLM-backed skill:
-    analyze_instrument_diff     — instrument_analyze: classify + root-cause
-                                  attribute a sim-vs-real waveform comparison.
+Report:
+    analyze_instrument_diff     — align + classify + Markdown report. Root-cause
+                                  reasoning is the agent host's job.
+
+VCD/FST parsing lives in waveform-mcp-rs; pass extracted values as arrays.
 """
 
 from __future__ import annotations
@@ -153,8 +155,8 @@ async def capture_live_waveform(
 @mcp.tool()
 async def align_with_simulation(
     meas_file: str,
-    sim_vcd_file: str,
-    sim_signal: str,
+    sim_time_ns: list[float],
+    sim_values: list[float],
     meas_channel: int = 1,
     meas_vendor: str = "auto",
     max_shift_ns: float | None = None,
@@ -163,10 +165,13 @@ async def align_with_simulation(
 
     Uses cross-correlation:  Δt = argmax(xcorr(meas, sim))
 
+    The simulation side is passed as arrays. Get them from a VCD/FST with
+    ``waveform-mcp-rs.extract_signal_events`` (time in ns, value as number).
+
     Args:
         meas_file:    Path to oscilloscope CSV file.
-        sim_vcd_file: Path to VCD simulation file.
-        sim_signal:   Signal name in the VCD file to compare.
+        sim_time_ns:  Simulation sample times (ns).
+        sim_values:   Simulation values (same length as ``sim_time_ns``).
         meas_channel: Oscilloscope channel number (1-based).
         max_shift_ns: Maximum allowed alignment shift (None = unlimited).
 
@@ -176,35 +181,13 @@ async def align_with_simulation(
             aligned_meas_v, sim_v_aligned, time_ns, diff_v
         }
     """
-    # Load measurement
+    if len(sim_time_ns) != len(sim_values) or not sim_values:
+        return {"error": "sim_time_ns and sim_values must be non-empty and equal length"}
     meas = await read_csv_waveform(meas_file, vendor=meas_vendor, channel=meas_channel)
     if "error" in meas:
         return meas
-
-    # Load simulation signal from VCD
-    try:
-        from waveform_mcp.parser import parse_waveform as parse_vcd
-        vcd_meta = parse_vcd(sim_vcd_file)
-        sig = vcd_meta.signals.get(sim_signal)
-        if sig is None:
-            # Try partial match
-            matches = [n for n in vcd_meta.signals if sim_signal in n]
-            if not matches:
-                return {"error": f"Signal '{sim_signal}' not found in {sim_vcd_file}"}
-            sig = vcd_meta.signals[matches[0]]
-
-        sim_tv = sig.tv
-        sim_time_ns = [t for t, _ in sim_tv]
-        # Convert binary/hex values to float
-        sim_voltage: list[float] = []
-        for _, v in sim_tv:
-            try:
-                sim_voltage.append(float(int(v, 2)) if set(v).issubset("01xz") else float(v))
-            except (ValueError, TypeError):
-                sim_voltage.append(0.0)
-
-    except ImportError:
-        return {"error": "waveform_mcp not available — run waveform-mcp as a sidecar"}
+    sim_time_ns = list(sim_time_ns)
+    sim_voltage = [float(v) for v in sim_values]
 
     return cross_correlate_align(
         sim_time_ns=sim_time_ns,
@@ -407,7 +390,7 @@ async def classify_differences_tool(
 
 
 # ═════════════════════════════════════════════════════════════════════════════
-# LLM-backed skill — wraps instrument_analyze.skill.run behind a pydantic tool.
+# Report tool — wraps instrument_analyze.skill.run behind a pydantic tool.
 # ═════════════════════════════════════════════════════════════════════════════
 
 class AnalyzeInstrumentDiffInput(BaseModel):
@@ -416,10 +399,10 @@ class AnalyzeInstrumentDiffInput(BaseModel):
     The tool can be driven in two ways:
 
     1. **Raw arrays** — pass ``oscilloscope_data`` + ``simulation_data`` as
-       ``list[float]`` and the tool will align, classify and attribute.
+       ``list[float]`` and the tool will align, classify and report.
     2. **File paths** — pass a string for ``oscilloscope_data`` (CSV path or
        VISA resource string if it looks like one) and ``simulation_data``
-       (a path to a VCD file) + ``sim_signal``.
+       (a ``time_ns,value`` CSV path) + ``sim_signal`` label.
     """
 
     oscilloscope_data: list[float] | str = Field(
@@ -435,21 +418,19 @@ class AnalyzeInstrumentDiffInput(BaseModel):
         ...,
         description=(
             "Either a list of simulation voltages (must match length of "
-            "``oscilloscope_data`` when both are lists) or a path to a VCD "
-            "file whose signal ``sim_signal`` will be loaded."
+            "``oscilloscope_data`` when both are lists) or a path to a "
+            "``time_ns,value`` CSV (extract VCD signals with waveform-mcp-rs)."
         ),
     )
     sim_signal: str = Field(
         "",
         description=(
-            "Signal name inside the VCD file. Required when ``simulation_data`` "
-            "is a VCD path; ignored when ``simulation_data`` is a list."
+            "Label for the simulated signal, used in the report."
         ),
     )
     meas_channel:    int   = Field(1,    description="Oscilloscope channel number (1-based).")
     meas_vendor:     str   = Field("auto", description='CSV vendor hint: "auto" | "rigol" | "generic".')
     clock_period_ns: float = Field(10.0, description="Clock period (ns) used by the diff classifier.")
-    model:           str   = Field("claude", description="LLM model key (see vibe4fpga-llm-client registry).")
     timeout_ms:      int   = Field(10000, description="SCPI capture timeout (ignored for file inputs).")
 
 
@@ -463,21 +444,21 @@ async def analyze_instrument_diff(inputs: AnalyzeInstrumentDiffInput) -> dict:
     """Compare an oscilloscope capture against simulation data and root-cause the diff.
 
     Runs the ``instrument_analyze`` skill: align → classify into 7 categories
-    → LLM attribution. When the inputs are raw ``list[float]`` arrays the
+    → deterministic report (no LLM). When the inputs are raw ``list[float]`` arrays the
     alignment + classification run directly on them without touching the
     filesystem; when they are paths the loaders in
-    :mod:`instrument_mcp.readers` and :mod:`waveform_mcp.parser` are used
-    (the latter requires the waveform-mcp package to be importable).
+    :mod:`instrument_mcp.readers` load a CSV/VISA capture and a
+    ``time_ns,value`` CSV simulation reference.
 
     Returns:
-        ``{alignment, diff_findings, summary, llm_analysis, report_md}``.
+        ``{alignment, diff_findings, summary, report_md}``.
     """
     osc = inputs.oscilloscope_data
     sim = inputs.simulation_data
 
     # ── Raw-arrays branch — do the align+classify here, then hand an already
     # populated ``alignment`` + ``diff_findings`` pair to the skill so it only
-    # runs the LLM attribution + report stage. ───────────────────────────────
+    # runs the report stage. ───────────────────────────────
     if isinstance(osc, list) and isinstance(sim, list):
         if not osc or not sim:
             return {"error": "oscilloscope_data and simulation_data must be non-empty lists"}
@@ -503,7 +484,6 @@ async def analyze_instrument_diff(inputs: AnalyzeInstrumentDiffInput) -> dict:
         return await instrument_analyze_run(
             sim_signal=inputs.sim_signal or "raw_array",
             clock_period_ns=inputs.clock_period_ns,
-            model=inputs.model,
             alignment=alignment,
             diff_findings=diff_findings,
         )
@@ -518,12 +498,11 @@ async def analyze_instrument_diff(inputs: AnalyzeInstrumentDiffInput) -> dict:
         }
 
     kwargs: dict = {
-        "sim_vcd_file":    sim,
+        "sim_file":        sim,
         "sim_signal":      inputs.sim_signal,
         "meas_channel":    inputs.meas_channel,
         "meas_vendor":     inputs.meas_vendor,
         "clock_period_ns": inputs.clock_period_ns,
-        "model":           inputs.model,
         "timeout_ms":      inputs.timeout_ms,
     }
     if _looks_like_visa_resource(osc):

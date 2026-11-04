@@ -1,0 +1,27 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "yosys-mcp"
+version = "0.4.0"
+description = "DEPRECATED: merged into eda-bridge-mcp (vibe4fpga v0.4.0). Install eda-bridge-mcp instead."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "vibe4fpga contributors" }]
+classifiers = [
+    "Development Status :: 7 - Inactive",
+    "Programming Language :: Python :: 3",
+]
+dependencies = []
+
+[project.urls]
+Replacement = "https://pypi.org/project/eda-bridge-mcp/"
+Source = "https://github.com/QcChin/vibe4fpga"
+
+[project.scripts]
+yosys-mcp = "yosys_mcp:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/yosys_mcp"]

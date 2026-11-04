@@ -6,6 +6,9 @@ relation: every tool declared in ``skill.yaml`` must be exposed by the
 running server (trivially true for an empty declared set, but explicit so
 any future skill addition is caught by the same harness that covers the
 other MCPs).
+
+Cross-MCP refs (``other-mcp.tool``) are skipped here; they are checked by
+``eda-bridge-mcp/tests/test_fleet_refs.py``.
 """
 
 from __future__ import annotations
@@ -24,7 +27,10 @@ _SKILL_YAML = Path(__file__).resolve().parents[1] / "skill.yaml"
 def _declared_skill_tools() -> set[str]:
     with _SKILL_YAML.open(encoding="utf-8") as f:
         payload = yaml.safe_load(f) or {}
-    return {s["tool"] for s in payload.get("skills", []) or []}
+    return {
+        t for s in payload.get("skills", []) or []
+        for t in s.get("tools", []) if "." not in t
+    }
 
 
 async def test_skill_yaml_tools_are_subset_of_live_tools() -> None:

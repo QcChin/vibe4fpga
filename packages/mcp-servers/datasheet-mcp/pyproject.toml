@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "datasheet-mcp"
-version = "0.2.0"
+version = "0.4.0"
 description = "RAG knowledge-base MCP server over FPGA datasheets, protocol specs, and IP-core interface documents."
 readme = "README.md"
 requires-python = ">=3.11,<3.13"
@@ -24,16 +24,23 @@ dependencies = [
     "llama-index-core>=0.10.0",
     "llama-index-vector-stores-qdrant>=0.2.0",
     "qdrant-client>=1.9.0",
-    "openai>=1.20.0",
     "vibe4fpga-platform>=0.1.0",
 ]
 
 [project.optional-dependencies]
-# Offline embedding fallback. Pulls sentence-transformers + torch (~300 MB).
-# Enable only when you genuinely need to index without an OpenAI key.
-offline = [
+# Embedding backends — install exactly the one you want.
+# local: BAAI/bge-small-en-v1.5 on CPU, no API key (pulls torch, ~300 MB).
+local = [
     "llama-index-embeddings-huggingface>=0.2.0",
     "sentence-transformers>=2.7.0",
+]
+# Back-compat alias for the pre-v0.4 extra name.
+offline = [
+    "datasheet-mcp[local]",
+]
+# openai: text-embedding-3-small, needs OPENAI_API_KEY.
+openai = [
+    "llama-index-embeddings-openai>=0.1.0",
 ]
 dev = [
     "pytest>=8.0.0",

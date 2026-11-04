@@ -15,11 +15,15 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 # Python 3.12
 brew install python@3.12
 
-# Shared libs + all 8 MCPs in editable mode
+# Shared libs + all 4 Python MCPs in editable mode
 make install
+
+# Open-source EDA tools the MCPs drive
+brew install icarus-verilog verilator yosys
 
 # Verify
 make test
+make test-e2e   # closed loop on examples/ with the real toolchain
 ```
 
 Apple Silicon and Intel are both fine; CI runs `macos-latest` which is
@@ -40,9 +44,9 @@ Apple Silicon.
 * **Vivado** — no macOS build. Use a VM (UTM + Windows 11 on Apple Silicon
   works), a Windows dev box, or stub the tool calls out for the affected
   tests.
-* **Quartus Prime** — same (Linux / Windows only). CI already excludes
-  `quartus-mcp × macos-latest`; your local `make test` skips the
-  Quartus-gated test by design.
+* **Quartus Prime** — same (Linux / Windows only). The Quartus tools in
+  `eda-bridge-mcp` return a structured `quartus_sh_not_found` error on
+  macOS, and the Quartus-gated tests skip.
 * **NI-VISA / Keysight VISA** — instrument backends are Windows /
   Linux only. pyvisa-py fills in partially (Python-native serial /
   socket), but OEM scope control usually needs the vendor driver.
@@ -54,7 +58,7 @@ pattern for Tier 3 tests that actually invoke an external tool. On a clean
 Mac install, most of these skip cleanly — the Tier 1 / Tier 2 suites
 still validate the code paths that matter most.
 
-Example from `quartus-mcp`:
+Example from `eda-bridge-mcp`:
 
 ```python
 from vibe4fpga_platform import find_tool

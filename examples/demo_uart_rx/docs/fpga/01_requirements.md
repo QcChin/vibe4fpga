@@ -30,8 +30,9 @@ freely available online.
 | Toolchain     | Yosys + nextpnr-ice40 + icepack (open-source) |
 | System clock  | 50 MHz (typical on-board oscillator) |
 
-Chosen iCE40 because the vibe4fpga `yosys-mcp` already has a full flow
-for it, so Phase 6 can run without vendor IDE installs. The design is
+Chosen iCE40 because vibe4fpga's open-source flow (`eda-bridge-mcp`:
+`synthesize_ice40` → `pnr_ice40` → `pack_ice40_bitstream`; formerly
+`yosys-mcp`) covers it end to end, so Phase 6 can run without vendor IDE installs. The design is
 vendor-agnostic Verilog so it ports to Xilinx/Intel without changes.
 
 ## I/O map (chip-level)
@@ -108,8 +109,8 @@ design uses a 2-FF synchronizer before the FSM sees it.
 ## Success criteria
 - **Sim**: all directed tests pass (clean frame, framing error,
   back-to-back frames, reset during active receive)
-- **Synth**: zero errors from `yosys-mcp.synthesize_ice40`
-- **Timing**: WNS ≥ 0 ns at 50 MHz from `yosys-mcp.pnr_ice40`
+- **Synth**: zero errors from `eda-bridge-mcp.synthesize_ice40`
+- **Timing**: Fmax ≥ 50 MHz from `eda-bridge-mcp.pnr_ice40`
 - **Bring-up**: deferred (no physical board in the demo)
 
 ---

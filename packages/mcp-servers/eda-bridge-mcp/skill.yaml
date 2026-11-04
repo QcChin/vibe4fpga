@@ -1,10 +1,11 @@
 # Source-of-truth manifest consumed by tools/gen-skills/generate.py.
 # DO NOT hand-edit the generated SKILL.md / command.md / host configs.
 #
-# eda-bridge-mcp is a deterministic subprocess gateway (Vivado / Icarus /
-# Verilator) — it makes no LLM calls, so no skills are declared here. The
-# empty list is kept so the generator still emits a host-config entry for
-# this MCP's binary.
+# eda-bridge-mcp is the deterministic EDA gateway (lint, checks, simulation,
+# Yosys/nextpnr, Vivado, Quartus, scoring). It makes no LLM calls. The skills
+# below are host-side workflows: the host model writes RTL / testbenches and
+# uses these tools to prove the result. `tools:` entries are local tool names
+# or `<mcp>.<tool>` refs to another MCP in the fleet.
 
 mcp_name:  eda-bridge-mcp
 binary:    eda-bridge-mcp
@@ -13,9 +14,57 @@ transport: stdio
 env:
   required: []
   optional:
-    - VIVADO_ROOT     # Xilinx Vivado install root (e.g. C:\Xilinx\Vivado\2024.2)
-    - VIVADO_PATH     # legacy alias; treated as install root too
-    # Icarus Verilog (iverilog/vvp), Verilator, and verible-verilog-lint are
-    # discovered via PATH; no env var required.
+    - YOSYS_PATH          # absolute path override for yosys
+    - NEXTPNR_ICE40_PATH  # absolute path override for nextpnr-ice40
+    - NEXTPNR_ECP5_PATH   # absolute path override for nextpnr-ecp5
+    - ICEPACK_PATH        # absolute path override for icepack
+    - VIVADO_ROOT         # Xilinx Vivado install root (e.g. C:\Xilinx\Vivado\2024.2)
+    - VIVADO_PATH         # legacy alias; treated as install root too
+    - QUARTUS_SH          # absolute path override for quartus_sh
+    - QUARTUS_ROOTDIR     # Quartus install root
+    # iverilog/vvp, verilator and verible-verilog-lint are discovered via PATH.
 
-skills: []
+skills:
+  - id:               spec2rtl
+    tools:            [check_rtl, run_simulation, synthesize_generic,
+                       fpga-project-mcp.analyze_naming_conventions_tool,
+                       fpga-project-mcp.get_interface_neighbors]
+    summary:          "Turn a natural-language FPGA spec into synthesizable Verilog, then prove it with check_rtl, simulation and synthesis before calling it done."
+    claude_trigger:   "spec|rtl|verilog|synthesize from english|natural language"
+    opencode_command: spec2rtl
+    codex_alias:      s2r
+    body_file:        skills/spec2rtl.md
+
+  - id:               code_review
+    tools:            [check_rtl, run_lint]
+    summary:          "Review Verilog/SystemVerilog: tool-proven findings from Verilator + Yosys (latch, multi-driver, loops, undriven, width), then host judgement on CDC, reset coverage and spec intent."
+    claude_trigger:   "review|lint|check verilog|cdc|latch"
+    opencode_command: review
+    codex_alias:      rv
+    body_file:        skills/code_review.md
+
+  - id:               testbench_gen
+    tools:            [run_simulation, fpga-project-mcp.scan_project,
+                       waveform-mcp-rs.detect_anomalies]
+    summary:          "Write a self-checking testbench for an RTL module and run it with Icarus until the verdict is pass."
+    claude_trigger:   "testbench|tb|simulate|stimulus"
+    opencode_command: gen-tb
+    codex_alias:      tb
+    body_file:        skills/testbench_gen.md
+
+  - id:               timing_fix
+    tools:            [get_timing_report, quartus_timing_report, pnr_ice40,
+                       fpga-project-mcp.search_signal_tool]
+    summary:          "Read real timing results (Vivado / Quartus / nextpnr) and fix failing paths by pipelining, restructuring, or a justified multicycle constraint."
+    claude_trigger:   "timing|slack|wns|tns|critical path|fmax"
+    opencode_command: timing
+    codex_alias:      tf
+    body_file:        skills/timing_fix.md
+
+  - id:               verification
+    tools:            [score_verification, run_lint, run_simulation]
+    summary:          "Score a verification run deterministically from lint / sim / formal / synth reports plus host-checked spec clauses."
+    claude_trigger:   "verification score|sign-off|verify|coverage"
+    opencode_command: score-verify
+    codex_alias:      vs
+    body_file:        skills/verification.md

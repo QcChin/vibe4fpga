@@ -2,68 +2,21 @@
 
 Flow:
   1. Load measurement waveform (CSV or SCPI live)
-  2. Load simulation waveform from VCD (via waveform-mcp sidecar if available)
+  2. Load simulation reference (arrays, or a time_ns,value CSV)
   3. Time-domain alignment via cross-correlation
   4. Classify differences into 7 categories (pure numpy, no LLM):
      overshoot / dc_offset / noise / drift / phase / amplitude / unknown
-  5. LLM root-cause attribution for suspicious/anomalous findings
-  6. Return a structured report with actionable conclusions
+  5. Return a structured report; root-cause reasoning is left to the agent host
 """
 
 from __future__ import annotations
 
 import csv as csv_mod
-import json
 from typing import Any
 
 from vibe4fpga_platform import scratch_file
 
-from .._llm import call_llm, parse_json_response
 from .classifier import enrich_findings, summarize_findings
-
-INSTRUMENT_ANALYZE_SYSTEM = """\
-You are an FPGA hardware engineer performing simulation-to-measurement correlation analysis.
-
-Given:
-  1. Alignment result (time offset between simulation and real measurement)
-  2. Classified differences (expected physical effects vs. anomalous design issues)
-  3. Waveform metadata (duration, sample rate, signal name)
-
-For each anomalous or suspicious finding, provide:
-  - Root cause analysis (is this an RTL bug? constraint issue? PCB problem?)
-  - Specific investigation steps
-  - Whether RTL changes are needed (yes/no/maybe)
-
-Output JSON:
-{
-  "overall_verdict":  "rtl_correct | rtl_suspect | rtl_fault",
-  "confidence":       "high | medium | low",
-  "findings": [
-    {
-      "diff_type":    "string",
-      "root_cause":   "string — technical explanation",
-      "action":       "string — what to do next",
-      "rtl_change":   "required | not_needed | investigate"
-    }
-  ],
-  "summary": "string — 2-3 sentence executive summary for the engineer"
-}
-"""
-
-INSTRUMENT_ANALYZE_PROMPT = """\
-Alignment result:
-  Time offset:        {offset_ns:.2f} ns ({offset_samples} samples)
-  Correlation peak:   {correlation_peak:.3f} (0=no match, 1=perfect)
-
-Classified differences:
-{diff_findings_json}
-
-Signal: {signal_name}
-Measurement duration: {duration_ns:.0f} ns
-Clock period: {clock_period_ns:.1f} ns
-
-Perform root cause attribution for each suspicious/anomalous finding.
-"""
 
 
 def _load_measurement(
@@ -124,51 +77,37 @@ def _load_measurement(
     return read_csv_auto(meas_file, channel=meas_channel - 1)
 
 
-def _load_sim_signal(sim_vcd_file: str, sim_signal: str) -> dict:
-    """Pull a named signal out of a VCD file via the waveform-mcp parser.
+def _load_sim_signal(sim_file: str, sim_signal: str) -> dict:
+    """Load the simulation reference as a ``time_ns,value`` CSV.
 
-    Returns ``{"sim_time_ns": [...], "sim_voltage": [...]}`` on success or
-    ``{"error": "..."}`` when the sidecar is unavailable or the signal
-    cannot be located.
+    VCD/FST files are not parsed here: extract the signal with
+    ``waveform-mcp-rs.extract_signal_events`` and pass the values as arrays,
+    or export them to CSV first.
     """
-    try:
-        from waveform_mcp.parser import parse_waveform as parse_vcd  # type: ignore
-    except ImportError:
+    if sim_file.lower().endswith((".vcd", ".fst")):
         return {
             "error": (
-                "waveform-mcp not installed — install the sidecar "
-                "(`uv tool install waveform-mcp`) to parse VCD files."
+                "VCD/FST input is not parsed by instrument-mcp. Use "
+                "waveform-mcp-rs `extract_signal_events` for "
+                f"'{sim_signal}' and pass the values as simulation_data, "
+                "or export a time_ns,value CSV."
             )
         }
-
-    vcd_meta = parse_vcd(sim_vcd_file)
-    sig = vcd_meta.signals.get(sim_signal)
-    if sig is None:
-        matches = [n for n in vcd_meta.signals if sim_signal in n]
-        if not matches:
-            return {"error": f"Signal '{sim_signal}' not found in {sim_vcd_file}"}
-        sig = vcd_meta.signals[matches[0]]
-
-    sim_tv = sig.tv
-    sim_time_ns = [t for t, _ in sim_tv]
-    sim_voltage: list[float] = []
-    for _, v in sim_tv:
-        try:
-            sim_voltage.append(float(int(v, 2)) if set(v).issubset("01xz") else float(v))
-        except (ValueError, TypeError):
-            sim_voltage.append(0.0)
-    return {"sim_time_ns": sim_time_ns, "sim_voltage": sim_voltage}
+    from ...readers.generic import read_csv_auto
+    data = read_csv_auto(sim_file, channel=0)
+    if "error" in data:
+        return data
+    return {"sim_time_ns": data["time_ns"], "sim_voltage": data["voltage_v"]}
 
 
 async def run(
     meas_file:        str | None = None,
-    sim_vcd_file:     str | None = None,
+    sim_file:     str | None = None,
     sim_signal:       str        = "",
     meas_channel:     int        = 1,
     meas_vendor:      str        = "auto",
     scpi_resource:    str | None = None,
     clock_period_ns:  float      = 10.0,
-    model:            str        = "claude",
     timeout_ms:       int        = 10000,
     alignment:        dict[str, Any] | None = None,
     diff_findings:    list[dict] | None = None,
@@ -179,21 +118,20 @@ async def run(
 
     * **Pre-classified** — caller already ran ``align_with_simulation`` and
       ``classify_differences_tool`` and passes ``alignment`` + ``diff_findings``.
-      Only the LLM root-cause attribution is performed.
-    * **From file/VCD** — caller passes ``meas_file`` (or ``scpi_resource``)
-      together with ``sim_vcd_file`` + ``sim_signal``. The skill runs the full
+      Only the report stage runs.
+    * **From files** — caller passes ``meas_file`` (or ``scpi_resource``)
+      together with ``sim_file`` + ``sim_signal``. The skill runs the full
       load → align → classify → attribute pipeline in-process. Requires the
-      waveform-mcp Python package to be importable for VCD parsing.
+      simulation reference as a CSV (VCD is extracted via waveform-mcp-rs).
 
     Args:
         meas_file:       Path to oscilloscope CSV export.
-        sim_vcd_file:    Path to VCD simulation file.
-        sim_signal:      Signal name in VCD to compare against measurement.
+        sim_file:        Path to a ``time_ns,value`` CSV simulation reference.
+        sim_signal:      Label for the simulated signal.
         meas_channel:    Oscilloscope channel (1-based).
         meas_vendor:     CSV vendor hint ("auto" | "rigol" | "generic").
         scpi_resource:   VISA resource for live capture (overrides meas_file).
         clock_period_ns: Clock period for difference analysis context.
-        model:           LLM model key understood by ``vibe4fpga-llm-client``.
         timeout_ms:      SCPI capture timeout (ignored for file-based loads).
         alignment:       Pre-computed alignment result (skip load/align stages).
         diff_findings:   Pre-computed classifier output (skip load/align/classify).
@@ -203,7 +141,6 @@ async def run(
             "alignment":     {...} or {"error": "..."},
             "diff_findings": [{diff_type, classification, evidence, suggestion}],
             "summary":       {total_findings, by_classification, overall},
-            "llm_analysis":  {overall_verdict, confidence, findings, summary},
             "report_md":     str,
         }
     """
@@ -218,8 +155,8 @@ async def run(
         )
         if "error" in meas:
             alignment = meas
-        elif sim_vcd_file:
-            sim = _load_sim_signal(sim_vcd_file, sim_signal)
+        elif sim_file:
+            sim = _load_sim_signal(sim_file, sim_signal)
             if "error" in sim:
                 alignment = sim
             else:
@@ -231,7 +168,7 @@ async def run(
                     meas_voltage=meas["voltage_v"],
                 )
         else:
-            alignment = {"error": "No sim_vcd_file provided — nothing to align against"}
+            alignment = {"error": "No simulation reference provided — nothing to align against"}
 
     # ── Step 4: Classify differences (only if caller didn't pre-compute) ─────
     if diff_findings is None:
@@ -251,34 +188,6 @@ async def run(
     summary = summarize_findings(findings)
     finding_dicts = [f.to_dict() for f in findings]
 
-    # ── Step 5: LLM root-cause attribution ───────────────────────────────────
-    llm_analysis: dict = {}
-    if findings:
-        time_axis = (alignment or {}).get("time_ns") or [0, 0]
-        duration_ns = time_axis[-1] - time_axis[0] if len(time_axis) > 1 else 0
-
-        prompt = INSTRUMENT_ANALYZE_PROMPT.format(
-            offset_ns=(alignment or {}).get("offset_ns", 0) or 0,
-            offset_samples=(alignment or {}).get("offset_samples", 0) or 0,
-            correlation_peak=(alignment or {}).get("correlation_peak", 0) or 0,
-            diff_findings_json=json.dumps(finding_dicts, indent=2),
-            signal_name=sim_signal or "unknown",
-            duration_ns=duration_ns,
-            clock_period_ns=clock_period_ns,
-        )
-
-        raw = await call_llm(
-            messages=[{"role": "user", "content": prompt}],
-            system=INSTRUMENT_ANALYZE_SYSTEM,
-            model=model,
-            temperature=0.2,
-        )
-
-        try:
-            llm_analysis = parse_json_response(raw)
-        except json.JSONDecodeError:
-            llm_analysis = {"raw": raw}
-
     # ── Step 6: Build Markdown report ────────────────────────────────────────
     report_lines = [
         "## InstrumentAnalyze Report",
@@ -296,21 +205,18 @@ async def run(
         f"- Anomalous:  {summary['by_classification'].get('anomalous', 0)}",
     ]
 
-    if llm_analysis.get("summary"):
-        report_lines += ["", "### LLM Analysis", llm_analysis["summary"]]
-
-    if llm_analysis.get("findings"):
-        report_lines += ["", "### Action Items"]
-        for item in llm_analysis["findings"]:
+    anomalous = [f for f in finding_dicts if f.get("classification") != "expected"]
+    if anomalous:
+        report_lines += ["", "### Findings needing investigation"]
+        for item in anomalous:
             report_lines.append(
-                f"- **{item.get('diff_type', '?')}**: {item.get('action', '')} "
-                f"[RTL change: {item.get('rtl_change', '?')}]"
+                f"- **{item.get('diff_type', '?')}** ({item.get('classification')}): "
+                f"{item.get('suggestion', '')}"
             )
 
     return {
         "alignment":     alignment or {},
         "diff_findings": finding_dicts,
         "summary":       summary,
-        "llm_analysis":  llm_analysis,
         "report_md":     "\n".join(report_lines),
     }

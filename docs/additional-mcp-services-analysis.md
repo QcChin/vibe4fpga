@@ -5,11 +5,19 @@
 > Document version: 2026-04-07
 > Applies to: vibe4fpga (AI-assisted FPGA development IDE)
 >
-> **Note**: The `waveform-mcp` referenced below was absorbed into the Rust
-> crate `waveform-mcp-rs` in v0.3.0. All 7 tools (parse / extract / stats /
-> summarize / decode_axi / map_signal_to_rtl / debug_waveform) now live on
-> the Rust side. The text below is historical design analysis — tool
-> capabilities are unchanged, only the implementation language switched.
+> **Status (v0.4.0)**: this is a historical planning document; the current
+> design is in [`architecture.md`](architecture.md). Since it was written:
+>
+> * `waveform-mcp` was absorbed into the Rust `waveform-mcp-rs` (v0.3.0), and
+>   its LLM-backed `debug_waveform` became the deterministic `detect_anomalies`
+>   (v0.4.0).
+> * `yosys-mcp`, `quartus-mcp` and `verify-mcp` were merged into
+>   `eda-bridge-mcp` (v0.4.0).
+> * Every in-MCP LLM call (`spec_to_rtl`, `review_rtl`, `suggest_timing_fix`,
+>   `generate_testbench`, the verification report) and the `llm-client`
+>   library were removed. Judgement now lives in host-side skills.
+>
+> Tool names and LLM features described below may therefore no longer exist.
 
 ---
 

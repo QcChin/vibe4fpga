@@ -1,9 +1,9 @@
 """Tier 1 smoke tests — stdio handshake + list_tools.
 
 Verifies the server starts, completes the MCP initialize handshake, and
-exposes the 7 measurement / analysis tools plus the 1 LLM-backed
+exposes the 7 measurement / analysis tools plus the
 ``analyze_instrument_diff`` skill tool that ``skill.yaml`` promises.
-No LLM or VISA calls are made during the test — we only inspect the tool
+No VISA calls are made during the test — we only inspect the tool
 registry.
 """
 
@@ -45,7 +45,7 @@ async def test_list_tools_covers_existing_seven() -> None:
 
 
 async def test_list_tools_covers_skill_tool() -> None:
-    """The new LLM-backed ``analyze_instrument_diff`` tool is registered."""
+    """The deterministic ``analyze_instrument_diff`` report tool is registered."""
     async with stdio_server_spawn("instrument-mcp") as client:
         names = set(await client.list_tools_names())
         missing = EXPECTED_SKILL_TOOLS - names

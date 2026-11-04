@@ -24,10 +24,14 @@ acceptance gate."}}
 ### Toolchain
 | Stage | Tool | Expected on PATH |
 |-------|------|------------------|
-| Unit sim | iverilog | `iverilog` + `vvp` |
-| Tb gen  | `verify-mcp.generate_testbench` | (already installed) |
-| Debug   | `waveform-mcp.debug_waveform` | (already installed) |
-| Score   | `verify-mcp.score_verification` | (already installed) |
+| Unit sim | `eda-bridge-mcp.run_simulation` | `iverilog` + `vvp` |
+| Tb       | you, per the `testbench_gen` skill | — |
+| Debug    | `waveform-mcp-rs.detect_anomalies` | (MCP binary) |
+| Score    | `eda-bridge-mcp.score_verification` | — |
+
+Icarus has no covergroups and only partial SVA. Keep covergroups behind
+`` `ifdef COVERAGE `` and concurrent assertions behind `` `ifdef FORMAL ``,
+and use procedural checks for everything Icarus must run.
 
 If a tool isn't found, the corresponding MCP will return a
 `ToolNotFoundError` — don't mask it, report it to the user with the
@@ -49,15 +53,15 @@ Do we also simulate modules together at a higher level?
 ### Exit criteria (for Phase 5 overall)
 - Every module's sim returns PASS (no `$error`, no assertion failure)
 - `score_verification` overall verdict for every module: PASS or REVIEW
-- Zero unexplained `waveform_debug` findings of severity ERROR
+- Zero unexplained `detect_anomalies` findings of severity error
 - Coverage targets (above) met or REVIEW-flagged with rationale
 
 ---
 
 ## Per-module template (copy to `05_verification/<name>.md`)
 
-Use the template below for each module. The skill auto-populates most
-fields after running the MCP calls.
+Use the template below for each module. Fill the fields from the tool
+outputs; never from memory.
 
 ---
 
@@ -68,12 +72,12 @@ fields after running the MCP calls.
 - RTL: `rtl/{{module_name}}.v` (at SHA {{...}})
 - Review: `docs/fpga/04_rtl_review/{{module_name}}.md`
 
-### Testbench generation
-Call: `verify-mcp.generate_testbench`
-- Coverage goals passed: {{list from spec §Verification hints}}
-- Simulator: iverilog
+### Testbench
+Written per the `testbench_gen` skill.
+- Coverage points covered: {{list from spec §Verification hints}}
+- Simulator: iverilog (`-g2012`)
 - Output: `tb/{{module_name}}_tb.sv`
-- Assertions: {{N SVA + N covergroup bins}}
+- Checks: {{N procedural checks; N SVA under `ifdef FORMAL`}}
 
 ### Simulation run
 Call: `eda-bridge-mcp.run_simulation`
@@ -92,15 +96,15 @@ If verdict is not PASS, paste the relevant `error_lines` from the
 simulator log and describe the root cause before continuing.
 
 ### Waveform debug
-Call: `waveform-mcp.debug_waveform` (or `waveform-mcp-rs` for faster
-parse on large VCDs)
-- Anomaly count: {{N}} (ERROR: {{N}}, WARNING: {{N}})
+Call: `waveform-mcp-rs.detect_anomalies`, then `extract_signal_events`
+around each anomaly
+- Anomaly count: {{N}} (error: {{N}}, warning: {{N}})
 - Top 3 anomalies (if any) with root cause:
   1. {{type}} on `{{signal}}` at {{time}} ns — {{root cause}}
   2. ...
 
 ### Score
-Call: `verify-mcp.score_verification`
+Call: `eda-bridge-mcp.score_verification` (spec clauses checked by you)
 | Stage | Verdict | Score |
 |-------|---------|-------|
 | Lint  | {{...}} | {{...}} |
@@ -120,7 +124,7 @@ Call: `verify-mcp.score_verification`
 - [ ] Testbench compiled without errors
 - [ ] Sim verdict = PASS
 - [ ] Every spec coverage point has at least one hit
-- [ ] No unexplained ERROR anomalies from `debug_waveform`
+- [ ] No unexplained error anomalies from `detect_anomalies`
 - [ ] `score_verification` overall = PASS or REVIEW (with reviewed
       justification)
 - [ ] User approval: reply **"approve verification for {{module_name}}"**

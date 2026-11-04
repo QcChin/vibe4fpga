@@ -6,9 +6,10 @@ binary:    datasheet-mcp
 transport: stdio
 
 env:
-  required:
-    - OPENAI_API_KEY           # used by the embeddings path (text-embedding-3-small)
+  required: []
   optional:
+    - VIBE4FPGA_EMBED              # embedding backend: local (default) | openai
+    - OPENAI_API_KEY               # only when VIBE4FPGA_EMBED=openai
     - VIBE4FPGA_DATASHEET_DB_PATH  # override the default ~/.vibe4fpga/datasheet_qdrant store
 
 # No LLM-chat skills — this MCP is pure embeddings + retrieval over a Qdrant

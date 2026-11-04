@@ -1,30 +1,39 @@
 # fpga-project-mcp
 
-MCP server for FPGA project indexing with three LLM-backed design skills.
+MCP server for deterministic FPGA RTL project indexing.
 
 ## Overview
 
-Scans a Verilog/SystemVerilog tree to build a module dependency graph and
-exposes it to Claude Code / Codex CLI / OpenCode via the MCP protocol. Also
-hosts three LLM-backed skills absorbed from the retired `packages/skills/`
-monolith:
+Scans a Verilog/SystemVerilog tree with [pyslang](https://sv-lang.com) (the
+slang SystemVerilog front-end) and exposes modules, ports, the instantiation
+graph, signal search and naming-convention statistics to Claude Code /
+Codex CLI / OpenCode over MCP.
 
-| Skill | Tool | Model default | What it does |
-| --- | --- | --- | --- |
-| spec2rtl   | `spec_to_rtl`        | `claude` | 5-stage NL-spec → synthesizable Verilog pipeline |
-| code_review| `review_rtl`         | `claude` | 10-item FPGA-pitfall checker (latch, CDC, reset, ...) |
-| timing_fix | `suggest_timing_fix` | `claude` | Vivado timing report → per-path fixes |
+No LLM calls, no network, no API keys. RTL generation, review and timing
+advice are done by the host agent, which combines these tools with the
+lint / simulation / synthesis results from `eda-bridge-mcp`.
 
-LLM calls go through the shared [`vibe4fpga-llm-client`](../../shared/llm-client/)
-adapter library, so any backend key from its registry (`claude`, `gpt-4o`,
-`deepseek`, `gemini`, `ollama`, `rtlcoder`, ...) works without code changes.
+What the parser handles:
+
+* instantiations inside `generate` blocks;
+* parameterised instances (`fifo #(.W(16)) u_fifo (...)`);
+* `` `define `` / `` `ifdef `` / `` `include `` (directories holding `.vh` /
+  `.svh` headers are added as include paths; no extra defines are set);
+* `interface` / `package` declarations are not reported as modules, and
+  interface instances are not reported as module instances;
+* several modules per file, each with its own instances;
+* ANSI and non-ANSI port lists.
+
+Files with lexer/parser errors are skipped and listed under `parse_errors`.
+Preprocessor problems (missing include, undefined macro) go to `warnings` and
+the file is still scanned.
+
+Supported extensions: `.v`, `.sv`, `.vh`, `.svh`. **VHDL is not supported.**
 
 ## Install
 
 ```bash
 uv tool install fpga-project-mcp                 # PATH entry "fpga-project-mcp"
-# With optional vector-search (sentence-transformers is ~300 MB):
-uv tool install 'fpga-project-mcp[embed]'
 ```
 
 Developers working inside the monorepo use path-deps instead:
@@ -36,20 +45,17 @@ uv sync --all-extras
 
 ## Configure
 
-### Claude Code — `%USERPROFILE%\.claude.json`
+### Claude Code — `~/.claude.json`
 
 ```json
 {
   "mcpServers": {
-    "fpga-project": {
-      "command": "fpga-project-mcp",
-      "env": { "ANTHROPIC_API_KEY": "${env:ANTHROPIC_API_KEY}" }
-    }
+    "fpga-project": { "command": "fpga-project-mcp" }
   }
 }
 ```
 
-### Codex CLI — `%USERPROFILE%\.codex\config.toml`
+### Codex CLI — `~/.codex/config.toml`
 
 ```toml
 [mcp_servers.fpga-project]
@@ -67,60 +73,27 @@ hand-edit the files under `configs/`.
 
 ## Tools
 
-### Static (no LLM)
-
 | Tool | Purpose |
 | --- | --- |
-| `scan_project` | File tree + module dependency graph |
-| `get_hierarchy` | Top-down nested tree |
-| `search_signal_tool` | Cross-file grep for signal refs |
-| `analyze_naming_conventions_tool` | Statistical convention scoring (>0.70 only) |
+| `scan_project` | Modules with file/line, ports `{name, direction, width_text}`, signals, instances; plus `parse_errors` / `warnings` |
+| `get_hierarchy` | Top-down nested instance tree (roots auto-detected) |
+| `search_signal_tool` | Cross-file text search for a signal name |
+| `analyze_naming_conventions_tool` | Clock/reset/prefix/suffix conventions over parsed signal names (confidence > 0.70 only) |
 | `get_interface_neighbors` | Parent / child modules of a given module |
-| `find_similar_modules` | Keyword-match shortlist (vector search coming in v0.3) |
+| `find_similar_modules` | Keyword-overlap shortlist over module and signal names |
 
-### LLM-backed
+## Limitations
 
-| Tool | Input model | Notes |
-| --- | --- | --- |
-| `spec_to_rtl` | `SpecToRtlInput` | Accepts optional `project_path` for in-process naming-convention injection |
-| `review_rtl` | `ReviewRtlInput` | Takes `rtl_code` string; pair with `scan_project` to review a whole file tree |
-| `suggest_timing_fix` | `SuggestTimingFixInput` | Auto-extracts WNS/TNS when omitted |
-
-## Environment
-
-| Var | Required for | Default |
-| --- | --- | --- |
-| `VIBE4FPGA_LLM` | picking default backend | `claude` |
-| `ANTHROPIC_API_KEY` | `VIBE4FPGA_LLM=claude` (default) | — |
-| `OPENAI_API_KEY` | OpenAI / DeepSeek backends | — |
-| `GEMINI_API_KEY` or `GOOGLE_API_KEY` | Gemini backend | — |
-| `OLLAMA_BASE_URL` | Ollama / RTLCoder | `http://localhost:11434` |
-
-See [`vibe4fpga-llm-client` README](../../shared/llm-client/README.md) for the
-full backend table.
+* Each file is parsed on its own; there is no elaboration. Parameter values
+  are not evaluated, so `width_text` is the source text after macro
+  expansion (e.g. `[12-1:0]`), not a resolved width.
+* Instances whose module is not declared in the project (vendor primitives,
+  IP black boxes) are dropped from `instantiates`.
+* Code disabled by `` `ifdef `` is invisible, since no command-line defines are passed.
 
 ## Windows notes
 
-* **No `/tmp`.** Subprocess + scratch paths go through
-  [`vibe4fpga-platform`](../../shared/platform/). If you ever need a scratch
-  file from tool code, use `from vibe4fpga_platform import scratch_file`.
+* **No `/tmp`.** Scratch paths go through
+  [`vibe4fpga-platform`](../../shared/platform/).
 * **Long paths.** `vibe4fpga-platform` transparently prefixes `\\?\` on paths
-  exceeding 240 chars; enable `LongPathsEnabled=1` in Windows group policy
-  for Vivado build dirs regardless.
-* **UTF-8 console.** `PYTHONUTF8=1` is set in the child env by
-  `platform.proc.run`. If you invoke the MCP via a host that bypasses our
-  wrapper, export `PYTHONIOENCODING=utf-8` manually.
-
-## Troubleshooting
-
-* `AuthError: ANTHROPIC_API_KEY is not set` — `VIBE4FPGA_LLM=claude` requires
-  the key. Set it in the host config or switch `VIBE4FPGA_LLM` to `ollama`
-  for offline operation.
-* `MissingDependencyError: Backend 'gemini' requires optional dependency` —
-  install the extra: `uv tool install 'vibe4fpga-llm-client[gemini]'`.
-* Tool returns empty `findings` list — the model declined to identify
-  issues; lower `temperature` in the skill source or retry with a different
-  `model` key.
-* Import error `sentence_transformers` — `find_similar_modules` vector path
-  is gated behind the `[embed]` extra; falls back to keyword match when
-  unavailable.
+  exceeding 240 chars.

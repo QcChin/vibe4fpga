@@ -13,11 +13,15 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 # Python 3.12
 brew install python@3.12
 
-# 共享库 + 全部 8 个 MCP 以 editable 模式装好
+# 共享库 + 全部 4 个 Python MCP 以 editable 模式装好
 make install
+
+# MCP 要驱动的开源 EDA 工具
+brew install icarus-verilog verilator yosys
 
 # 验证
 make test
+make test-e2e   # 用真实工具链对 examples/ 跑闭环
 ```
 
 Apple Silicon 和 Intel 都行；CI 跑的是 `macos-latest`（Apple Silicon）。
@@ -35,14 +39,14 @@ Apple Silicon 和 Intel 都行；CI 跑的是 `macos-latest`（Apple Silicon）�
 ## Mac 上跑不了的工具
 
 * **Vivado** —— 没 macOS 版。用虚拟机（UTM + Windows 11 在 Apple Silicon 上能跑）、一台 Windows 开发机，或者在受影响的测试里把工具调用 stub 掉。
-* **Quartus Prime** —— 同上（仅 Linux / Windows）。CI 已经把 `quartus-mcp × macos-latest` 排除掉；本地 `make test` 也会 skip Quartus-gated 测试。
+* **Quartus Prime** —— 同上（仅 Linux / Windows）。在 macOS 上，`eda-bridge-mcp` 的 Quartus 工具会返回结构化的 `quartus_sh_not_found` 错误，依赖 Quartus 的测试会自动 skip。
 * **NI-VISA / Keysight VISA** —— 仪器后端仅 Windows / Linux。pyvisa-py 能补一部分（Python 原生 serial / socket），但厂家示波器控制通常得装 OEM 驱动。
 
 ## 按工具可用性闸控测试
 
 所有 MCP 对真正调外部工具的 Tier 3 测试都用一样的 `@pytest.mark.skipif(not find_tool("..."), reason=...)` 模板。Mac 干净安装下大部分 skip 得很干净 —— Tier 1 / Tier 2 套件依然能验证最重要的代码路径。
 
-例子（`quartus-mcp`）：
+例子（`eda-bridge-mcp`）：
 
 ```python
 from vibe4fpga_platform import find_tool

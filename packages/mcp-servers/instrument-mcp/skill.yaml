@@ -1,5 +1,9 @@
 # Source-of-truth manifest consumed by tools/gen-skills/generate.py.
 # DO NOT hand-edit the generated SKILL.md / command.md / host configs.
+#
+# instrument-mcp: oscilloscope CSV / SCPI capture, alignment and a
+# deterministic 7-category diff classifier. No LLM calls. Experimental:
+# live capture needs a VISA backend (NI-VISA or pyvisa-py).
 
 mcp_name:  instrument-mcp
 binary:    instrument-mcp
@@ -7,23 +11,14 @@ transport: stdio
 
 env:
   required: []
-  optional:
-    - VIBE4FPGA_LLM         # default model key (claude / gpt-4o / ollama / ...)
-    - ANTHROPIC_API_KEY     # Claude, direct api.anthropic.com (x-api-key)
-    - ANTHROPIC_AUTH_TOKEN  # Claude, Bearer-token proxy / OAuth (alt to API_KEY)
-    - ANTHROPIC_BASE_URL    # Claude, override endpoint (for proxies)
-    - OPENAI_API_KEY        # required if VIBE4FPGA_LLM=openai or =deepseek
-    - OPENAI_BASE_URL       # OpenAI, override endpoint (for third-party aggregators)
+  optional: []
 
 skills:
   - id:               instrument_analyze
-    tool:             analyze_instrument_diff
-    summary:          "Compare oscilloscope capture against simulation, classify waveform diffs into 7 categories (overshoot / offset / noise / drift / phase / amplitude / unknown), and recommend root-cause investigations."
-    claude_trigger:   "oscilloscope|scope|instrument|diff|classify waveform"
+    tools:            [analyze_instrument_diff, read_csv_waveform,
+                       waveform-mcp-rs.extract_signal_events]
+    summary:          "Compare an oscilloscope capture against simulation, classify the differences into 7 categories, and investigate the suspicious ones."
+    claude_trigger:   "oscilloscope|scope|instrument|measured vs sim|classify waveform"
     opencode_command: analyze-diff
     codex_alias:      aid
-    notes: |
-      Accepts raw ``list[float]`` arrays OR file paths (CSV + VCD) OR a VISA
-      resource string for live SCPI capture. When VISA drivers are absent the
-      SCPI path surfaces a structured ``RuntimeError`` from ``_require_pyvisa``
-      — the CSV/array paths still work for Mac developers without NI-VISA.
+    body_file:        skills/instrument_analyze.md

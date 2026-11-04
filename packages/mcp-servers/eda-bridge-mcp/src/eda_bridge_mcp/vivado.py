@@ -134,6 +134,8 @@ def build_synth_tcl(
 ) -> str:
     """Generate TCL script for synthesis."""
     # Group files by extension
+    # Vivado runs in a scratch work dir, so relative inputs must be absolute.
+    files     = [Path(f).resolve().as_posix() for f in files]
     v_files   = [f for f in files if f.endswith((".v", ".sv"))]
     vhd_files = [f for f in files if f.endswith((".vhd", ".vhdl"))]
 
@@ -154,6 +156,22 @@ def parse_timing_report(report_text: str) -> dict:
     m = _TIMING_PARSE_RE.search(report_text)
     if m:
         return {"wns": float(m.group(1)), "tns": float(m.group(2))}
+
+    # Real `report_timing_summary` layout (Design Timing Summary table):
+    #     WNS(ns)      TNS(ns)  TNS Failing Endpoints  ...
+    #     -------      -------  ---------------------  ...
+    #      -0.412       -3.170                     12  ...
+    lines = report_text.splitlines()
+    for i, line in enumerate(lines):
+        if "WNS(ns)" in line and "TNS(ns)" in line:
+            for row in lines[i + 1 : i + 4]:
+                fields = row.split()
+                if not fields or set(row.strip()) <= {"-", " "}:
+                    continue
+                try:
+                    return {"wns": float(fields[0]), "tns": float(fields[1])}
+                except (ValueError, IndexError):
+                    break
     return {"wns": None, "tns": None}
 
 

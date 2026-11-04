@@ -34,6 +34,7 @@ module uart_rx #(
     // 2-FF synchronizer for async rx_in
     logic rx_in_meta;
     logic rx_in_sync;
+    logic rx_in_prev;   // previous rx_in_sync, for start-bit edge detection
 
     // FSM state register
     logic [3:0] state;
@@ -47,9 +48,11 @@ module uart_rx #(
         if (!rst_n) begin
             rx_in_meta <= 1'b1;
             rx_in_sync <= 1'b1;
+            rx_in_prev <= 1'b1;
         end else begin
             rx_in_meta <= rx_in;
             rx_in_sync <= rx_in_meta;
+            rx_in_prev <= rx_in_sync;
         end
     end
 
@@ -71,7 +74,10 @@ module uart_rx #(
                 S_IDLE: begin
                     tick_cnt  <= {CNT_W{1'b0}};
                     shift_reg <= shift_reg; // hold
-                    if (rx_in_sync == 1'b0) begin
+                    // Start on a falling edge only (spec: "wait for rx_in_sync to
+                    // fall"). A level check would re-trigger on a line still held
+                    // low after a framing error / break.
+                    if (rx_in_prev == 1'b1 && rx_in_sync == 1'b0) begin
                         state    <= S_START;
                         tick_cnt <= {CNT_W{1'b0}};
                     end

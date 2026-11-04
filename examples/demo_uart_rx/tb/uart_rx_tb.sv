@@ -6,6 +6,10 @@ module uart_rx_tb;
     parameter int OVERSAMPLE = 16;
     parameter int CLK_PERIOD = 10; // 10ns = 100MHz
     parameter int TIMEOUT_CYCLES = 100000;
+    // The tick generator below fires once every TICK_DIV clocks, and the DUT
+    // samples a bit every OVERSAMPLE ticks, so one UART bit lasts BIT_CLKS.
+    localparam int TICK_DIV = OVERSAMPLE;
+    localparam int BIT_CLKS = OVERSAMPLE * TICK_DIV;
 
     // DUT signals
     logic        clk;
@@ -48,7 +52,7 @@ module uart_rx_tb;
             tick_counter <= 0;
             tick <= 0;
         end else begin
-            if (tick_counter == OVERSAMPLE - 1) begin
+            if (tick_counter == TICK_DIV - 1) begin
                 tick_counter <= 0;
                 tick <= 1;
             end else begin
@@ -59,6 +63,7 @@ module uart_rx_tb;
     end
 
     // Covergroup
+`ifdef COVERAGE  // covergroups need a commercial simulator (not Icarus)
     covergroup uart_cg @(posedge clk);
         cp_rx_data: coverpoint rx_data {
             bins zero    = {8'h00};
@@ -88,6 +93,7 @@ module uart_rx_tb;
     endgroup
 
     uart_cg cg_inst = new();
+`endif
 
     // SVA Assertions - simulation always blocks
     // rx_valid and rx_frame_error should not both be asserted simultaneously
@@ -166,8 +172,7 @@ module uart_rx_tb;
     `endif
 
     // Task: send one UART 8-N-1 frame
-    // Timing: each bit = OVERSAMPLE ticks
-    // We drive rx_in and let the tick generator handle timing
+    // Timing: each bit = OVERSAMPLE ticks = BIT_CLKS clocks
     task automatic send_uart_byte(
         input logic [7:0] data,
         input logic       bad_stop  // if 1, drive stop bit low (framing error)
@@ -177,23 +182,39 @@ module uart_rx_tb;
         @(posedge clk);
         while (!tick) @(posedge clk);
         // Now we're aligned to a tick boundary
-        // Drive start bit (low) for OVERSAMPLE ticks
+        // Drive start bit (low) for one bit time
         rx_in = 1'b0;
-        repeat(OVERSAMPLE) @(posedge clk);
+        repeat(BIT_CLKS) @(posedge clk);
         // Drive data bits LSB first
         for (i = 0; i < 8; i++) begin
             rx_in = data[i];
-            repeat(OVERSAMPLE) @(posedge clk);
+            repeat(BIT_CLKS) @(posedge clk);
         end
         // Drive stop bit
         if (bad_stop)
             rx_in = 1'b0; // framing error
         else
             rx_in = 1'b1; // good stop
-        repeat(OVERSAMPLE) @(posedge clk);
+        repeat(BIT_CLKS) @(posedge clk);
         // Return to idle
         rx_in = 1'b1;
         repeat(2) @(posedge clk);
+    endtask
+
+    // Task: send one frame and capture the DUT response. The DUT pulses
+    // rx_valid / rx_frame_error at mid-stop-bit, i.e. before the sender has
+    // finished driving the stop bit, so listen in parallel.
+    task automatic send_and_wait(
+        input  logic [7:0] data,
+        input  logic       bad_stop,
+        output logic       got_valid,
+        output logic       got_error,
+        output logic [7:0] received_data
+    );
+        fork
+            send_uart_byte(data, bad_stop);
+            wait_for_output(got_valid, got_error, received_data);
+        join
     endtask
 
     // Task: wait for rx_valid or rx_frame_error with timeout
@@ -263,10 +284,7 @@ module uart_rx_tb;
         // Wait for tick alignment
         @(posedge clk);
         
-        send_uart_byte(8'h55, 1'b0);
-        
-        // Wait for valid
-        wait_for_output(got_valid, got_error, received_data);
+        send_and_wait(8'h55, 1'b0, got_valid, got_error, received_data);
         
         if (got_valid && received_data == 8'h55) begin
             $display("Time: %0t - TEST 1 PASS: Received 0x55 correctly", $time);
@@ -286,9 +304,7 @@ module uart_rx_tb;
         // =========================================================
         $display("Time: %0t - TEST 2: clean_8bit_frame_0x00", $time);
         
-        send_uart_byte(8'h00, 1'b0);
-        
-        wait_for_output(got_valid, got_error, received_data);
+        send_and_wait(8'h00, 1'b0, got_valid, got_error, received_data);
         
         if (got_valid && received_data == 8'h00) begin
             $display("Time: %0t - TEST 2 PASS: Received 0x00 correctly", $time);
@@ -308,9 +324,7 @@ module uart_rx_tb;
         // =========================================================
         $display("Time: %0t - TEST 3: framing_error_stop_bit_low", $time);
         
-        send_uart_byte(8'hAA, 1'b1); // bad stop bit
-        
-        wait_for_output(got_valid, got_error, received_data);
+        send_and_wait(8'hAA, 1'b1, got_valid, got_error, received_data);
         
         if (got_error) begin
             $display("Time: %0t - TEST 3 PASS: Framing error detected correctly", $time);
@@ -391,7 +405,7 @@ module uart_rx_tb;
         rx_in = 1'b0;
         
         // Wait partway through the frame (after start bit, partway through data)
-        repeat(OVERSAMPLE * 3) @(posedge clk);
+        repeat(BIT_CLKS * 3) @(posedge clk);
         
         // Assert reset mid-frame
         $display("Time: %0t - TEST 5: Asserting reset mid-frame", $time);
@@ -422,8 +436,7 @@ module uart_rx_tb;
         end
         
         // Now send a clean frame to verify recovery
-        send_uart_byte(8'h55, 1'b0);
-        wait_for_output(got_valid, got_error, received_data);
+        send_and_wait(8'h55, 1'b0, got_valid, got_error, received_data);
         
         if (got_valid && received_data == 8'h55) begin
             $display("Time: %0t - TEST 5 PASS: Recovery after reset successful", $time);
@@ -439,8 +452,7 @@ module uart_rx_tb;
         // =========================================================
         $display("Time: %0t - TEST 6: Boundary 0xFF", $time);
         
-        send_uart_byte(8'hFF, 1'b0);
-        wait_for_output(got_valid, got_error, received_data);
+        send_and_wait(8'hFF, 1'b0, got_valid, got_error, received_data);
         
         if (got_valid && received_data == 8'hFF) begin
             $display("Time: %0t - TEST 6 PASS: Received 0xFF correctly", $time);
@@ -459,8 +471,7 @@ module uart_rx_tb;
         $display("Time: %0t - TEST 7: rx_ready deasserted", $time);
         rx_ready = 1'b0;
         
-        send_uart_byte(8'hC3, 1'b0);
-        wait_for_output(got_valid, got_error, received_data);
+        send_and_wait(8'hC3, 1'b0, got_valid, got_error, received_data);
         
         if (got_valid) begin
             $display("Time: %0t - TEST 7: rx_valid pulsed with rx_ready=0, data=0x%02h", $time, received_data);
@@ -481,7 +492,7 @@ module uart_rx_tb;
         rx_in = 1'b1;
         
         // Wait and verify no valid/error
-        repeat(OVERSAMPLE * 12) @(posedge clk);
+        repeat(BIT_CLKS * 12) @(posedge clk);
         $display("Time: %0t - TEST 8: Glitch test complete (no frame expected)", $time);
 
         // =========================================================

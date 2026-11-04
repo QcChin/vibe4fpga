@@ -4,6 +4,9 @@ Every `skills[].tool` declared in skill.yaml must be backed by a real MCP
 tool registered by the binary. Catches renames or removals that would
 otherwise silently break the generated SKILL.md / command.md / host config
 files (CI-checked separately via ``tools/gen-skills/generate.py --check``).
+
+Cross-MCP refs (``other-mcp.tool``) are skipped here; they are checked by
+``eda-bridge-mcp/tests/test_fleet_refs.py``.
 """
 
 from __future__ import annotations
@@ -30,7 +33,10 @@ _SKILL_YAML = Path(__file__).resolve().parents[1] / "skill.yaml"
 def _declared_skill_tools() -> set[str]:
     with _SKILL_YAML.open(encoding="utf-8") as f:
         payload = yaml.safe_load(f) or {}
-    return {s["tool"] for s in payload.get("skills", [])}
+    return {
+        t for s in payload.get("skills", [])
+        for t in s.get("tools", []) if "." not in t
+    }
 
 
 async def test_skill_yaml_tools_exist() -> None:

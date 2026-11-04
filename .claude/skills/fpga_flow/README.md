@@ -8,15 +8,17 @@
 
 ## Purpose
 
-The 9 MCPs in this monorepo cover stages 5-9 of FPGA development:
+The 5 MCPs in this monorepo give the host deterministic tools for stages
+5-9 of FPGA development. The host model writes the code; the tools check it:
 
-| Stage | MCP |
-|-------|-----|
-| RTL gen / review | `fpga-project-mcp` (spec2rtl, review_rtl) |
-| Testbench + sim  | `verify-mcp`, `eda-bridge-mcp` |
-| Waveform debug   | `waveform-mcp`, `waveform-mcp-rs` |
-| Synth + STA      | `eda-bridge-mcp`, `quartus-mcp`, `yosys-mcp` |
-| Timing fix       | `fpga-project-mcp` (suggest_timing_fix) |
+| Stage | MCP tools |
+|-------|-----------|
+| RTL check        | `eda-bridge-mcp.check_rtl` (Verilator + Yosys) |
+| Project context  | `fpga-project-mcp` (scan, hierarchy, naming conventions) |
+| Testbench + sim  | `eda-bridge-mcp.run_simulation` (Icarus) |
+| Waveform debug   | `waveform-mcp-rs.detect_anomalies`, `extract_signal_events` |
+| Synth + STA      | `eda-bridge-mcp` (Yosys/nextpnr, Vivado, Quartus) |
+| Scoring          | `eda-bridge-mcp.score_verification` |
 | Scope comparison | `instrument-mcp` |
 
 Stages 1-4 — requirements, architecture, microarch, interfaces — aren't
@@ -91,9 +93,10 @@ RX, future work).
 ## Relationship to the MCP skills
 
 The generated skills in `.claude/skills/{spec2rtl,code_review,...}`
-are **single-purpose LLM-backed tool wrappers** — they know about one
-MCP tool each and trigger when the user's ask matches that tool's
-intent.
+are **single-task workflows**. Each one tells the host how to do one job
+(write RTL, review, write a testbench, fix timing) and which deterministic
+tools prove the result. Each triggers when the user's request matches that
+job.
 
 `fpga_flow` is a **meta-skill** — it doesn't wrap an MCP tool; it
 orchestrates calls to several tools across phases. If the user says

@@ -39,21 +39,54 @@ async def run_verilator_lint(files: list[str]) -> list[dict]:
             "message": f"verilator timed out after {exc.timeout}s",
         }]
 
-    findings: list[dict] = []
-    # Verilator format: %Error/Warning: path/file.v:LINE:COL: message
-    pattern = re.compile(r"%(Error|Warning)(?:-[A-Z]+)?: (.+):(\d+):(\d+): (.+)")
-    for line in result.stderr_text().splitlines():
-        m = pattern.match(line)
-        if m:
-            findings.append({
-                "tool":     "verilator",
-                "severity": m.group(1).lower(),
-                "file":     m.group(2),
-                "line":     int(m.group(3)),
-                "col":      int(m.group(4)),
-                "message":  m.group(5).strip(),
-            })
+    return parse_verilator_output(result.stderr_text())
 
+
+# Verilator format: %Error|%Warning[-CODE]: path/file.v:LINE:COL: message
+_VERILATOR_RE = re.compile(r"%(Error|Warning)(?:-([A-Z0-9_]+))?: (.+?):(\d+):(\d+): (.+)")
+
+# Verilator warning code → FPGA-review category (matches the old LLM
+# checklist so hosts see the same vocabulary).
+VERILATOR_CATEGORIES = {
+    "LATCH":       "latch",
+    "COMBDLY":     "blocking_nonblocking",
+    "BLKSEQ":      "blocking_nonblocking",
+    "BLKANDNBLK":  "blocking_nonblocking",
+    "MULTIDRIVEN": "multi_driver",
+    "UNOPTFLAT":   "comb_loop",
+    "ALWCOMBORDER": "comb_loop",
+    "UNDRIVEN":    "undriven",
+    "UNUSED":      "unused",
+    "PINCONNECTEMPTY": "unconnected",
+    "PINMISSING":  "unconnected",
+    "WIDTH":       "width",
+    "WIDTHEXPAND": "width",
+    "WIDTHTRUNC":  "width",
+    "SYNCASYNCNET": "reset",
+    "CASEINCOMPLETE": "latch",
+    "INITIALDLY":  "synthesizability",
+    "MULTITOP":    "hierarchy",
+}
+
+
+def parse_verilator_output(text: str) -> list[dict]:
+    """Parse Verilator lint output into structured findings."""
+    findings: list[dict] = []
+    for line in text.splitlines():
+        m = _VERILATOR_RE.match(line)
+        if not m:
+            continue
+        code = m.group(2)
+        findings.append({
+            "tool":     "verilator",
+            "severity": m.group(1).lower(),
+            "rule":     code,
+            "category": VERILATOR_CATEGORIES.get(code or "", "syntax" if not code else "style"),
+            "file":     m.group(3),
+            "line":     int(m.group(4)),
+            "col":      int(m.group(5)),
+            "message":  m.group(6).strip(),
+        })
     return findings
 
 

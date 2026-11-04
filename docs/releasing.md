@@ -2,12 +2,29 @@
 
 > 🌐 [中文](releasing.zh.md) · **English**
 
-All 9 Python packages (3 shared + 7 MCPs — `mcp-testkit` is dev-only and
-not published) plus the Rust MCP ship from a single tag. The workflow
+Five Python packages (`vibe4fpga-platform` + 4 MCPs; `mcp-testkit` is dev-only
+and not published) plus the Rust MCP ship from a single tag. The workflow
 lives at [`.github/workflows/release.yml`](../.github/workflows/release.yml).
 
-The Python `waveform-mcp` package was absorbed into the Rust `waveform-mcp-rs`
-crate in v0.3.0 — don't add it back to the release matrix.
+Packages that no longer ship:
+
+* `waveform-mcp` (Python): absorbed into the Rust `waveform-mcp-rs` in v0.3.0.
+* `vibe4fpga-llm-client`: removed in v0.4.0, because no MCP calls an LLM.
+* `yosys-mcp`, `quartus-mcp`, `vibe4fpga-verify-mcp`: merged into
+  `eda-bridge-mcp` in v0.4.0.
+
+The last three get one final **tombstone** release, 0.4.0, from
+`packages/deprecated/<name>/`. It has the `Development Status :: 7 -
+Inactive` classifier, a summary starting with "DEPRECATED", and a console
+script that prints the migration steps and exits 1. The v0.4.0 tag
+publishes it; after that, remove `deprecated/*` from the release matrix.
+Don't add any of these packages back as real MCPs.
+
+PyPI has no API for marking a project deprecated. After the tombstones are
+published, an owner can also **yank** the 0.2.0 (and older) releases from
+each project's PyPI page (Manage → Releases → Options → Yank). Yanked
+versions still install when pinned exactly, so existing users are not
+broken.
 
 ## One-time PyPI setup
 
@@ -19,27 +36,20 @@ this repo + workflow as a trusted publisher. Do this once per package:
    * Go to **Your projects → Publishing → Add a pending publisher**
    * Fill in:
      - PyPI Project Name: the `name =` from that package's `pyproject.toml`
-       (e.g. `vibe4fpga-llm-client`, `fpga-project-mcp`, etc.)
-     - Owner: your GitHub org / user (e.g. `naspter`)
+     - Owner: your GitHub org / user
      - Repository name: `vibe4fpga`
      - Workflow name: `release.yml`
      - Environment name: `release` (must match the `environment: release`
        line in the publish job)
-3. Repeat for the other 8 packages.
-
-Package names to register (check each `pyproject.toml` for the exact string):
+3. Repeat for the other packages.
 
 | Path | PyPI name |
 | ---- | --------- |
-| `packages/shared/llm-client` | `vibe4fpga-llm-client` |
 | `packages/shared/platform` | `vibe4fpga-platform` |
 | `packages/mcp-servers/fpga-project-mcp` | `fpga-project-mcp` |
 | `packages/mcp-servers/eda-bridge-mcp` | `eda-bridge-mcp` |
 | `packages/mcp-servers/instrument-mcp` | `instrument-mcp` |
 | `packages/mcp-servers/datasheet-mcp` | `datasheet-mcp` |
-| `packages/mcp-servers/quartus-mcp` | `quartus-mcp` |
-| `packages/mcp-servers/yosys-mcp` | `yosys-mcp` |
-| `packages/mcp-servers/verify-mcp` | `vibe4fpga-verify-mcp` |
 
 ## GitHub environment
 
@@ -48,30 +58,32 @@ New environment → `release`). You can:
 
 * Require reviewers before the publish job runs (recommended for the
   first release while trusted publishing is being validated)
-* Add secrets if you need anything beyond OIDC — the workflow as written
-  needs **none**; `GITHUB_TOKEN` is auto-provided
+* Add secrets if you need anything beyond OIDC. The workflow as written
+  needs **none**; `GITHUB_TOKEN` is provided automatically.
 
 ## Cutting a release
 
 ```bash
-# 1. Bump versions in all pyproject.toml files that changed since last tag.
-#    Shared libs on their own cadence; MCPs stay in lockstep at v0.3.0.
+# 1. Bump versions in the pyproject.toml / Cargo.toml files that changed.
+#    The MCPs and the Rust crate stay in lockstep (currently 0.4.0);
+#    vibe4fpga-platform has its own cadence.
 
 # 2. Sanity check local state:
 make gen-skills-check    # no drift
 make test                # tier 1+2 green
+make test-e2e            # needs iverilog + verilator + yosys on PATH
 
 # 3. Commit any last changes, push, and tag:
-git tag -a v0.3.0 -m "Release 0.3.0"
+git tag -a v0.4.0 -m "Release 0.4.0"
 git push origin develop
-git push origin v0.3.0
+git push origin v0.4.0
 ```
 
 The tag push triggers `.github/workflows/release.yml`. Jobs run in this
 order:
 
 ```
-preflight  ──┬─► python-build (9 packages, parallel)   ──► python-publish (OIDC)
+preflight  ──┬─► python-build (5 packages, parallel)   ──► python-publish (OIDC)
              │
              └─► rust-build   (mac + win, parallel)     ──┐
                                                           │
@@ -79,10 +91,9 @@ preflight  ──┬─► python-build (9 packages, parallel)   ──► pytho
                                                    github-release
 ```
 
-A failure in any `python-build` matrix cell skips its corresponding
-`python-publish` job but doesn't block the other eight. The Rust job is
-independent. The GitHub release job runs only after both upstream legs
-finish.
+A failure in one `python-build` matrix cell skips its `python-publish` job
+but doesn't block the others. The Rust job is independent. The GitHub
+release job runs only after both upstream legs finish.
 
 ## Dry-run
 
@@ -91,25 +102,22 @@ Trigger manually with `workflow_dispatch` and set `dry_run=true`:
 * Runs `preflight` + `python-build` + `rust-build`
 * **Skips** `python-publish` and `github-release`
 
-This is useful for smoke-testing wheel builds on a release candidate
-branch without publishing.
+Use it to smoke-test wheel builds on a release-candidate branch without
+publishing.
 
-## Package-name inconsistency note
+## Package names
 
-The 7 pre-pivot Python MCPs publish under their bare name
-(`fpga-project-mcp`, `eda-bridge-mcp`, ...); `verify-mcp` (added in the
-pivot) uses `vibe4fpga-verify-mcp`. Renaming the 7 older ones to match
-would break existing local `uv tool install` users; we're leaving them
-as-is. The `configs/*` host snippets reference the *entry point* names
-(which are all `<mcp>-mcp`), not the PyPI names, so users don't see the
-split.
+The Python MCPs publish under their bare name (`fpga-project-mcp`,
+`eda-bridge-mcp`, ...). The `configs/*` host snippets reference the entry
+point names, which match.
 
 ## After publishing
 
 * Verify installs from a clean machine:
   ```bash
-  uv tool install fpga-project-mcp
-  fpga-project-mcp --help
+  uv tool install eda-bridge-mcp
+  uv tool list | grep eda-bridge-mcp
   ```
-* Update `CHANGELOG.md` (if kept) with the new tag's delta
-* Announce in whatever channel the team uses
+  Then add it to a host and check that `/mcp` (Claude Code) lists it as
+  connected.
+* Announce in whatever channel the team uses.

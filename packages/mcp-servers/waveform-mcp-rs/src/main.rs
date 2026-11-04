@@ -4,18 +4,19 @@
 //!   parse_waveform        — parse a waveform file and return metadata
 //!   extract_signal_events — extract compressed events for signals in a time window
 //!   get_signal_stats      — per-signal statistics (transitions, value distribution)
-//!   summarize_waveform    — LLM-friendly structured summary (incl. L2/L3)
+//!   summarize_waveform    — compact structured summary (incl. L2/L3)
 //!   decode_axi            — AXI4 5-channel state machine
 //!   map_signal_to_rtl     — reverse-map a sim signal to RTL source location
-//!   debug_waveform        — 5 detectors + LLM root-cause analysis
+//!   detect_anomalies      — 5 deterministic detectors + token-budgeted event context
+//!
+//! No tool calls an LLM; root-cause reasoning is left to the host agent.
 
+mod anomalies;
 mod axi_decoder;
 mod compressor;
 mod detectors;
-mod llm;
 mod parser;
 mod signal_map;
-mod skill_debug_waveform;
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -327,7 +328,7 @@ impl WaveformServer {
         signal_map::map_signal_to_rtl(waveform_path, signal_name, rtl_root)
     }
 
-    async fn tool_debug_waveform(&self, args: &Map<String, Value>) -> Value {
+    async fn tool_detect_anomalies(&self, args: &Map<String, Value>) -> Value {
         // Accept both `waveform_path` (Rust convention) and `vcd_path` (Python tool legacy).
         let waveform_path = args
             .get("waveform_path")
@@ -344,12 +345,7 @@ impl WaveformServer {
             Err(e) => return json!({"error": e}),
         };
 
-        let input = skill_debug_waveform::DebugInput {
-            query: args
-                .get("query")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string(),
+        let input = anomalies::AnomalyInput {
             axi_prefix: args
                 .get("axi_prefix")
                 .and_then(|v| v.as_str())
@@ -367,10 +363,9 @@ impl WaveformServer {
                         .filter_map(|x| x.as_str().map(|s| s.to_string()))
                         .collect()
                 }),
-            ..Default::default()
         };
 
-        skill_debug_waveform::run(&meta, input).await
+        anomalies::run(&meta, input).await
     }
 }
 
@@ -487,17 +482,18 @@ impl ServerHandler for WaveformServer {
                 ),
             },
             Tool {
-                name: "debug_waveform".into(),
-                description: "Run 5 anomaly detectors (glitch, X/Z, CDC, AXI, handshake timeout) on \
-                              a waveform and ask the LLM for a per-anomaly root cause + RTL fix. \
-                              Requires ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN for the LLM step."
+                name: "detect_anomalies".into(),
+                description: "Run 5 deterministic anomaly detectors (glitch, X/Z, CDC, AXI, \
+                              handshake timeout) on a waveform. Returns the indexed anomaly \
+                              list, inferred clock period/signals, a metadata summary, and a \
+                              token-budgeted event narrative for the agent to reason over. \
+                              No LLM call is made."
                     .into(),
                 input_schema: make_schema(
                     json!({
-                        "waveform_path": {"type": "string", "description": "Absolute path to .vcd / .fst waveform"},
-                        "query": {"type": "string", "description": "Engineer's question / focus area — drives L3 pruning"},
+                        "waveform_path": {"type": "string", "description": "Absolute path to .vcd / .fst waveform (alias: vcd_path)"},
                         "axi_prefix": {"type": "string", "description": "AXI signal prefix (empty disables AXI detector)"},
-                        "token_budget": {"type": "integer", "description": "Max tokens for the LLM context bundle"},
+                        "token_budget": {"type": "integer", "description": "Approximate token budget for the returned event narrative (default 4000)"},
                         "signals": {
                             "type": "array",
                             "items": {"type": "string"},
@@ -533,7 +529,7 @@ impl ServerHandler for WaveformServer {
                 "summarize_waveform" => server.tool_summarize_waveform(&args),
                 "decode_axi" => server.tool_decode_axi(&args),
                 "map_signal_to_rtl" => server.tool_map_signal_to_rtl(&args),
-                "debug_waveform" => server.tool_debug_waveform(&args).await,
+                "detect_anomalies" => server.tool_detect_anomalies(&args).await,
                 other => {
                     return Err(McpError::invalid_params(
                         format!("Unknown tool: {}", other),

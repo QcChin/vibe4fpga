@@ -3,35 +3,19 @@
 
 [mcp_servers.datasheet-mcp]
 command = "datasheet-mcp"
-# Optional env vars: VIBE4FPGA_DATASHEET_DB_PATH
-env = { OPENAI_API_KEY = "${OPENAI_API_KEY}" }
+# Optional env vars: VIBE4FPGA_EMBED, OPENAI_API_KEY, VIBE4FPGA_DATASHEET_DB_PATH
 
 [mcp_servers.eda-bridge-mcp]
 command = "eda-bridge-mcp"
-# Optional env vars: VIVADO_ROOT, VIVADO_PATH
+# Optional env vars: YOSYS_PATH, NEXTPNR_ICE40_PATH, NEXTPNR_ECP5_PATH, ICEPACK_PATH, VIVADO_ROOT, VIVADO_PATH, QUARTUS_SH, QUARTUS_ROOTDIR
 
 [mcp_servers.fpga-project-mcp]
 command = "fpga-project-mcp"
-# Optional env vars: VIBE4FPGA_LLM, ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, ANTHROPIC_BASE_URL, OPENAI_API_KEY, OPENAI_BASE_URL
 
 [mcp_servers.instrument-mcp]
 command = "instrument-mcp"
-# Optional env vars: VIBE4FPGA_LLM, ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, ANTHROPIC_BASE_URL, OPENAI_API_KEY, OPENAI_BASE_URL
-
-[mcp_servers.quartus-mcp]
-command = "quartus-mcp"
-# Optional env vars: QUARTUS_SH, QUARTUS_ROOTDIR
-
-[mcp_servers.verify-mcp]
-command = "verify-mcp"
-# Optional env vars: VIBE4FPGA_LLM, ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, ANTHROPIC_BASE_URL, OPENAI_API_KEY, OPENAI_BASE_URL
 
 [mcp_servers.waveform-mcp-rs]
 command = "waveform-mcp-rs"
-# Optional env vars: VIBE4FPGA_LLM, ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, ANTHROPIC_BASE_URL
-
-[mcp_servers.yosys-mcp]
-command = "yosys-mcp"
-# Optional env vars: YOSYS_PATH, NEXTPNR_ICE40_PATH, NEXTPNR_ECP5_PATH, ICEPACK_PATH
 
 

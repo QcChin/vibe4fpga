@@ -17,17 +17,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-
 CLASSIFICATION_LABELS = {
     "expected":  "Expected physical effect — RTL likely correct",
     "suspicious": "Suspicious — possible design issue, needs investigation",
     "anomalous":  "Anomalous — likely a design or implementation error",
 }
 
-LLM_CONCLUSION_PATTERNS = {
+CONCLUSION_PATTERNS = {
     "rise_time_overshoot":  "RTL correct; physical effect. Adjust DRIVE strength / output impedance.",
     "freq_deviation_ppm":   "Crystal oscillator precision error. No RTL change needed.",
-    "hf_noise_emi":         "PCB routing or power supply issue. Not an RTL problem.",
     "systematic_offset":    "Check pipeline stages or clock division ratio in RTL.",
     "nonlinear_freq_drift": "Check division counter reset logic and overflow handling.",
     "missing_logic_event":  "Constraint file error or condition signal not met. Use ILA to verify.",
@@ -54,7 +52,7 @@ class DiffFinding:
             "evidence":       self.evidence,
             "suggestion":     self.suggestion,
             "severity":       self.severity,
-            "conclusion":     LLM_CONCLUSION_PATTERNS.get(self.diff_type, ""),
+            "conclusion":     CONCLUSION_PATTERNS.get(self.diff_type, ""),
         }
 
 
@@ -76,7 +74,7 @@ def enrich_findings(raw_findings: list[dict]) -> list[DiffFinding]:
             diff_type=diff_type,
             classification=classification,
             evidence=f.get("evidence", ""),
-            suggestion=f.get("suggestion", LLM_CONCLUSION_PATTERNS.get(diff_type, "")),
+            suggestion=f.get("suggestion", CONCLUSION_PATTERNS.get(diff_type, "")),
             severity=severity_from_classification(classification),
         ))
     return findings

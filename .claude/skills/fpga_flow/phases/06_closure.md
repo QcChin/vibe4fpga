@@ -37,10 +37,10 @@ top_module  = "{{top}}"
 part        = "{{part}}"
 ```
 
-**Quartus flow** (via `quartus-mcp`):
+**Quartus flow** (via `eda-bridge-mcp`, experimental):
 ```
 create_qsf  → add_hdl_file × N → assign_pin × N
-            → compile_quartus_project → get_timing_report
+            → compile_quartus_project → quartus_timing_report
 ```
 
 **Yosys flow** (open-source):
@@ -91,7 +91,7 @@ If any: paste the classified output from
 - Other clocks (if any): {{list}}
 
 ### Raw report
-Call: `{{eda-bridge-mcp.get_timing_report / quartus-mcp.get_timing_report}}`
+Call: `{{eda-bridge-mcp.get_timing_report (Vivado) / quartus_timing_report (Quartus) / pnr_* fmax_mhz (nextpnr)}}`
 
 | Metric | Value | Meets target? |
 |--------|-------|---------------|
@@ -107,8 +107,8 @@ If WNS < 0, list the N worst paths:
 | 1 | {{...}}    | {{...}}  | {{ns}} | {{N}} |
 
 ### Fixes applied
-When WNS < 0, call `fpga-project-mcp.suggest_timing_fix` and record the
-recommended strategy:
+When WNS < 0, follow the `timing_fix` skill and record the strategy you
+chose:
 
 - **Strategy**: pipeline register / multi-cycle path / logic
   restructuring

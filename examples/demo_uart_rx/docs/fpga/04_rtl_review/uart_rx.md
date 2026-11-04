@@ -4,10 +4,17 @@
 > `03_module_specs/uart_rx.md`. This demo skipped the full spec2rtl
 > 5-stage pipeline; it used the Stage-4 RTL_GENERATOR prompt directly.
 
+> **v0.4 note.** The findings below come from the v0.3 LLM `review_rtl` tool,
+> which has since been removed, and are kept as a historical record. They
+> were a model's opinion, not tool output. The current deterministic check
+> is `eda-bridge-mcp.check_rtl` (Verilator `-Wall` + Yosys `check`); its
+> result is in the "check_rtl (v0.4)" section at the end. Passing
+> `check_rtl` does not mean the module works: see `05_verification/plan.md`.
+
 ## Artifact
 - RTL file: `rtl/uart_rx.v` (8576 characters)
 
-## review_rtl result
+## review_rtl result (v0.3 LLM, historical)
 | Severity | Count |
 |----------|-------|
 | ERROR    | 1 |
@@ -23,7 +30,7 @@
 - **WARNING** [style] line 60: rx_valid and rx_frame_error are cleared to 0 every cycle by default assignments before the case statement. If the FSM is in S_STOP and tick is not asserted, these signals are deasserted. This is correct pulse behavior, but the rx_valid pulse in S_STOP only lasts one clock cycle. If the downstream consumer misses it (e.g., due to rx_ready not being checked), data is silently lost.
 - **WARNING** [reset] line 63: rx_data is reset to 0 and only updated on a valid stop bit. This is correct, but rx_data retains the last successfully received byte indefinitely. If rx_valid is missed by the consumer, stale data remains visible. This is a protocol concern rather than a synthesis bug, but worth noting.
 
-### review_rtl summary
+### review_rtl summary (v0.3, historical)
 1 error(s), 5 warning(s) found in uart_rx.v
 
 ### Raw findings JSON
@@ -100,6 +107,30 @@
 
 ## Phase 4 exit gate (this module)
 
-- [ ] review_rtl reports zero ERROR severity findings
-- [x] Manual edits: none yet (auto-generated)
+- [x] `check_rtl` reports zero errors (v0.4)
+- [x] Manual edits: v0.4 start-bit edge fix (see below)
 - [ ] User approval: demo auto-approved (no real user sign-off)
+
+## check_rtl (v0.4)
+
+`check_rtl([rtl/uart_rx.v, rtl/uart_baud_gen.v], top_module="uart_rx")`:
+0 errors, 3 warnings.
+
+- Verilator `WIDTHTRUNC` at uart_rx.v:31: `MID_START` is 5 bits, but its
+  initial-value expression is wider.
+- Verilator `WIDTHTRUNC` at uart_rx.v:32: the same for `MID_BIT`.
+- Verilator `MULTITOP`: an artifact of linting both files together. Not a
+  design issue.
+
+No latch, multi-driver, combinational-loop or undriven findings.
+
+## Manual edit (v0.4)
+
+Simulation exposed a bug that neither the v0.3 LLM review nor `check_rtl`
+could see, because it is a spec-conformance bug and not a structural one.
+IDLE entered START whenever `rx_in_sync` was low. The spec says "wait for
+`rx_in_sync` to fall". After a framing error the line stays low, so a
+phantom frame started and swallowed the next real start bit. The fix adds
+an `rx_in_prev` register and requires a 1→0 edge. `check_rtl` results are
+unchanged after the edit. Simulation now passes (see
+`05_verification/plan.md`).

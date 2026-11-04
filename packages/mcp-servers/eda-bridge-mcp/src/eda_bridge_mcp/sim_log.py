@@ -28,9 +28,8 @@ passing.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, asdict
+from dataclasses import asdict, dataclass
 from typing import Any
-
 
 # ── Pattern library ──────────────────────────────────────────────────────────
 # Each pattern matches one counter's worth of evidence when it matches a line.

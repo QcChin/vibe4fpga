@@ -2,8 +2,9 @@
 
 Supports: PDF, plain text, Markdown.
 Incremental update: tracks file SHA-256 hash, only rebuilds changed documents.
-Embedding: OpenAI ``text-embedding-3-small`` (primary) or HuggingFace
-(offline fallback, installed via the ``[offline]`` extra).
+Embedding: local BAAI/bge-small-en-v1.5 (default, ``[local]`` extra) or
+OpenAI ``text-embedding-3-small`` (``VIBE4FPGA_EMBED=openai``, ``[openai]``
+extra). See :func:`_get_embed_model`.
 Storage: Qdrant local persistent mode.
 
 Storage location is resolved once at import time to a cross-platform absolute
@@ -65,27 +66,38 @@ def _save_hash_cache(cache: dict[str, str]) -> None:
 
 
 def _get_embed_model():
-    """Return embedding model: OpenAI if API key present, HuggingFace otherwise.
+    """Return the embedding model selected by ``VIBE4FPGA_EMBED``.
 
-    OpenAI is kept as a direct ``openai`` SDK dependency because
-    ``vibe4fpga-llm-client`` currently only models chat completions, not
-    embeddings. If that library ever grows an embeddings surface, this is the
-    one place to swap.
+    ``local`` (default) runs BAAI/bge-small-en-v1.5 on CPU and needs the
+    ``[local]`` extra. ``openai`` uses text-embedding-3-small and needs the
+    ``[openai]`` extra plus ``OPENAI_API_KEY``. Changing backend after
+    indexing requires re-indexing (vector sizes differ).
     """
-    api_key = os.getenv("OPENAI_API_KEY", "")
-    if api_key:
-        from llama_index.embeddings.openai import OpenAIEmbedding
+    backend = os.getenv("VIBE4FPGA_EMBED", "local").strip().lower()
+    if backend == "openai":
+        api_key = os.getenv("OPENAI_API_KEY", "")
+        if not api_key:
+            raise RuntimeError("VIBE4FPGA_EMBED=openai requires OPENAI_API_KEY.")
+        try:
+            from llama_index.embeddings.openai import OpenAIEmbedding
+        except ImportError as exc:
+            raise RuntimeError(
+                "OpenAI embeddings need the openai extra: "
+                "`uv tool install 'datasheet-mcp[openai]'`."
+            ) from exc
         return OpenAIEmbedding(model="text-embedding-3-small", api_key=api_key)
 
-    # Offline fallback — requires the ``[offline]`` extra
+    if backend != "local":
+        raise RuntimeError(f"Unknown VIBE4FPGA_EMBED={backend!r}; use 'local' or 'openai'.")
     try:
         from llama_index.embeddings.huggingface import HuggingFaceEmbedding
-        return HuggingFaceEmbedding(model_name="BAAI/bge-small-en-v1.5")
     except ImportError as exc:
         raise RuntimeError(
-            "No embedding model available. Set OPENAI_API_KEY or install the "
-            "offline extra: `uv tool install 'datasheet-mcp[offline]'`."
+            "Local embeddings need the local extra: "
+            "`uv tool install 'datasheet-mcp[local]'` "
+            "(or set VIBE4FPGA_EMBED=openai with the [openai] extra)."
         ) from exc
+    return HuggingFaceEmbedding(model_name="BAAI/bge-small-en-v1.5")
 
 
 def _get_index(embed_model=None):

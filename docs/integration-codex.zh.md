@@ -6,85 +6,82 @@
 
 * **uv** 0.4+
 * **Python** 3.11 或 3.12
-* **Codex CLI**（`npm install -g @openai/codex` 之类——以官方文档为准）
-* 可选：跑 `waveform-mcp-rs` 需要 **Rust stable**；跑 eda-bridge / quartus / yosys / instrument 需要对应 **Vivado / Quartus / Yosys / pyvisa**
+* **Codex CLI**（`npm install -g @openai/codex` 或类似方式，以官方文档为准）
+* **开源 EDA 工具**：iverilog、verilator、yosys（见
+  [`integration-claude-code.zh.md`](integration-claude-code.zh.md#前置条件)）
+* 可选：从源码构建 `waveform-mcp-rs` 需要 **Rust stable**；厂商工具和仪器
+  相关工具需要 **Vivado / Quartus / nextpnr / pyvisa**
+
+不需要 API key：这些 MCP 不调用任何 LLM。
 
 ## 装上各 MCP
 
-跟 Claude Code 一样：
-
-```bash
-make install
-```
-
-或者逐个 MCP：在每个包目录跑 `uv tool install .`，把入口塞到 PATH。
+和 Claude Code 一样：运行 README 里的安装脚本，或者 clone 后执行 `make bootstrap`，
+也可以在每个包目录里运行 `uv tool install .`。
 
 ## 配置 `~/.codex/config.toml`
 
-生成器把即贴即用的片段写在 [`configs/codex-config.toml`](../configs/codex-config.toml)。追加到你的 Codex 配置（Windows 路径：`%USERPROFILE%\.codex\config.toml`）：
+生成器在 [`configs/codex-config.toml`](../configs/codex-config.toml) 写了一份
+可以直接粘贴的片段，把它追加到你的 Codex 配置里（Windows 路径为
+`%USERPROFILE%\.codex\config.toml`）：
 
 ```toml
-[mcp_servers.fpga-project-mcp]
-command = "fpga-project-mcp"
-# 可选环境变量：VIBE4FPGA_LLM、ANTHROPIC_API_KEY、OPENAI_API_KEY
+[mcp_servers.datasheet-mcp]
+command = "datasheet-mcp"
+# Optional env vars: VIBE4FPGA_EMBED, OPENAI_API_KEY, VIBE4FPGA_DATASHEET_DB_PATH
 
 [mcp_servers.eda-bridge-mcp]
 command = "eda-bridge-mcp"
-# 可选环境变量：VIVADO_ROOT、VIVADO_PATH
+# Optional env vars: YOSYS_PATH, NEXTPNR_ICE40_PATH, NEXTPNR_ECP5_PATH, ICEPACK_PATH, VIVADO_ROOT, VIVADO_PATH, QUARTUS_SH, QUARTUS_ROOTDIR
+
+[mcp_servers.fpga-project-mcp]
+command = "fpga-project-mcp"
+
+[mcp_servers.instrument-mcp]
+command = "instrument-mcp"
 
 [mcp_servers.waveform-mcp-rs]
 command = "waveform-mcp-rs"
-# 可选环境变量：VIBE4FPGA_LLM、ANTHROPIC_API_KEY、ANTHROPIC_AUTH_TOKEN、ANTHROPIC_BASE_URL
-
-# ... 每个 MCP 一段 [mcp_servers.<name>] ...
 ```
 
-### 必备环境变量
+如果厂商工具不在 PATH 上，可以加一个内联的 env 表：
 
-Codex **不**像 Claude Code 那样会内联展开 `${env:...}`。API key 用以下任一方式传：
+```toml
+[mcp_servers.eda-bridge-mcp]
+command = "eda-bridge-mcp"
+env = { VIVADO_ROOT = "C:\\Xilinx\\Vivado\\2024.2" }
+```
 
-* 在拉起 Codex 的进程里设真实 shell 环境变量
-  （PowerShell `$env:ANTHROPIC_API_KEY = "sk-..."`，然后再 `codex`），或者
-* 在 TOML 里 inline：
-
-  ```toml
-  [mcp_servers.datasheet-mcp]
-  command = "datasheet-mcp"
-  env = { OPENAI_API_KEY = "sk-..." }
-  ```
-
-  （别带真 secret 提交这份文件。）
+只有 `datasheet-mcp` 会读 `OPENAI_API_KEY`，而且仅在你设置
+`VIBE4FPGA_EMBED=openai`、主动选用 OpenAI embedding 时才会读。
 
 ## 技能（Skills）
 
-Codex **没有原生的 skill 格式**。这些 prompt 上下文是焙在 MCP 工具描述里的：Codex 跟 MCP 问 `list_tools` 时，每个工具的 `description` 字段就承载了 skill 的内容。所以你只要正常说就行：
+`make gen-skills` 会用和 Claude Code skill 相同的来源生成两份给 Codex 用的文件：
 
-> Generate a SystemVerilog testbench for this module, 1ns timescale, with
-> assertions for reset recovery.
+* 仓库根目录的 `AGENTS.md`，由 `CLAUDE.md` 派生（给在 vibe4fpga 仓库本身工作的 agent 看的说明）。
+* `.agents/skills/<id>/SKILL.md`，原样镜像 `.claude/skills`，包括手写的 `fpga_flow` 各阶段文档。
 
-Codex 在自己的工具列表里看见 `verify-mcp.generate_testbench`，自动路由。每个 MCP 的 `skill.yaml` 里的 `codex_alias` 字段是个简写提示，可以在 prompt 里提一下（比如 "use s2r" 暗示走 `spec_to_rtl`）。
+每个 MCP 工具的 `description`（来自 `list_tools`）也写明了它检查什么、返回什么。要在你自己的 RTL 项目里用这些工作流，在项目的 `AGENTS.md` 或 prompt 里引用对应的 `.agents/skills/<id>/SKILL.md` 即可。
+
+每个 `skill.yaml` 里的 `codex_alias` 字段（比如 `spec2rtl` 对应 `s2r`）是一个
+可以在 prompt 里提到的简写。
 
 ## 验证
 
-```bash
-codex --list-mcp
-```
-
-应该列出全部 8 个 MCP，状态都是 `connected`。
-
-再跑一次端到端：
+用你所装 Codex 版本的 MCP 列表命令查看已配置的服务，5 个都应显示为已连接。然后：
 
 ```bash
-codex "scan the project in ./rtl and list modules"
+codex "scan the project in ./rtl and list modules with their ports"
 ```
 
-预期 Codex 调 `fpga-project-mcp.scan_project`，返回模块图。
+Codex 应该会调用 `fpga-project-mcp.scan_project`。
 
 ## 排错
 
-| 现象 | 原因 | 修法 |
+| 现象 | 原因 | 解决办法 |
 | --- | --- | --- |
-| `command not found: fpga-project-mcp` | 入口不在 PATH | 在该 MCP 包目录 `uv tool install .`；确认 `~/.local/bin`（mac）或 `%USERPROFILE%\.local\bin`（win）在 PATH 里 |
-| `mcp_server fpga-project-mcp: transport closed` | MCP 起来就崩 | 手动 `fpga-project-mcp` 看 stderr；最常见是缺 API key 环境变量 |
-| Codex 没暴露出某个工具 | `list_tools` 里没有 | 确认 `skill.yaml` 和 `@mcp.tool()` 注册一致（CI 里 `skill_yaml_parity` 测试会卡这个） |
-| Vivado / Quartus / Yosys 调用 `ProcessTimeoutError` | 外部工具慢或者根本没装 | 看该 MCP 的 README Environment 节；大部分支持 `VIVADO_ROOT`、`QUARTUS_SH`、`YOSYS_PATH` 这类环境变量 |
+| `command not found: fpga-project-mcp` | 入口不在 PATH 上 | 在 MCP 包里运行 `uv tool install .`；确认 `~/.local/bin`（mac）或 `%USERPROFILE%\.local\bin`（win）在 PATH 上 |
+| `mcp_server ...: transport closed` | MCP 启动时崩溃 | 手动运行二进制，看 stderr；最常见的原因是 Python 版本不对或缺依赖 |
+| Codex 看不到某个工具 | 该工具不在 `list_tools` 里 | 确认 `skill.yaml` 与 `@mcp.tool()` 注册一致（`skill_yaml_parity` 测试会检查这一点） |
+| 调用 Vivado / Quartus / Yosys 时出现 `ProcessTimeoutError` | 外部工具太慢或没装 | 查看对应 MCP README 的 Environment 一节；可用的覆盖变量包括 `VIVADO_ROOT`、`QUARTUS_SH`、`YOSYS_PATH` |

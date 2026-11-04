@@ -5,6 +5,9 @@ keep this drift-detection test so that if somebody later adds a skill entry
 without wiring the tool, CI catches it. The assertion is a simple
 subset check: every ``skills[].tool`` string must appear in the live tool
 list served by the running MCP.
+
+Cross-MCP refs (``other-mcp.tool``) are skipped here; they are checked by
+``eda-bridge-mcp/tests/test_fleet_refs.py``.
 """
 
 from __future__ import annotations
@@ -23,7 +26,10 @@ _SKILL_YAML = Path(__file__).resolve().parents[1] / "skill.yaml"
 def _declared_skill_tools() -> set[str]:
     with _SKILL_YAML.open(encoding="utf-8") as f:
         payload = yaml.safe_load(f) or {}
-    return {s["tool"] for s in (payload.get("skills") or [])}
+    return {
+        t for s in (payload.get("skills") or [])
+        for t in s.get("tools", []) if "." not in t
+    }
 
 
 async def test_skill_yaml_tools_exist() -> None:

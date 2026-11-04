@@ -77,7 +77,7 @@ setx QUARTUS_ROOTDIR "C:\intelFPGA_lite\23.1\quartus"
 setx QUARTUS_SH "C:\intelFPGA_lite\23.1\quartus\bin64\quartus_sh.exe"
 ```
 
-`quartus-mcp` detects Pro vs Lite edition at startup and surfaces it via
+`eda-bridge-mcp` detects the Quartus edition (Pro / Lite / Standard) via
 the `quartus_environment` tool. If the tool reports `Unknown`, check that
 `quartus_sh --version` works in your terminal.
 
