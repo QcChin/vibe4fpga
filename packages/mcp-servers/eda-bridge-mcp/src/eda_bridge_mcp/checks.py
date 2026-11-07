@@ -98,14 +98,12 @@ async def run_yosys_check(files: list[str], top_module: str | None) -> list[dict
         }]
     log = res.stdout_text() + "\n" + res.stderr_text()
     findings = parse_yosys_check(log)
-    # `check -assert` turns check warnings into a final ERROR summarising
-    # them; drop that duplicate when the individual warnings are present.
-    if any(f["severity"] == "warning" for f in findings):
-        findings = [
-            f for f in findings
-            if not (f["severity"] == "error" and "check pass" in f["message"].lower())
-            and not (f["severity"] == "error" and "found and reported" in f["message"])
-        ]
+    # `check -assert` ends with "ERROR: Found N problems in 'check -assert'."
+    # That line summarises the warnings above it; it is not a finding.
+    findings = [
+        f for f in findings
+        if not (f["severity"] == "error" and "check -assert" in f["message"])
+    ]
     return findings
 
 

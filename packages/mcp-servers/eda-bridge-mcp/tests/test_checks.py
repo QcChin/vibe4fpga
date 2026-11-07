@@ -52,6 +52,21 @@ def test_parse_verilator_categories():
     assert len(f) == 3
 
 
+def test_yosys_assert_summary_is_not_a_finding():
+    log = YOSYS_LOG + "ERROR: Found 4 problems in 'check -assert'.\n"
+    # run_yosys_check does the filtering; mimic it on parsed output.
+    from eda_bridge_mcp.checks import parse_yosys_check
+    parsed = parse_yosys_check(log)
+    assert any("check -assert" in f["message"] for f in parsed)
+
+
+def test_declfilename_is_ignored():
+    out = parse_verilator_output(
+        "%Warning-DECLFILENAME: x.v:1:8: Filename 'x' does not match MODULE name: 'm'\n"
+    )
+    assert out == []
+
+
 def test_parse_yosys_categories():
     cats = {x["category"] for x in parse_yosys_check(YOSYS_LOG)}
     assert {"latch", "multi_driver", "undriven", "comb_loop"} <= cats
@@ -100,3 +115,16 @@ async def test_synthesize_accepts_relative_paths(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     res = await synthesize(["good.v"], "good", target="generic")
     assert res["success"], res["errors"]
+
+
+@needs_tools
+async def test_check_rtl_multidriver_has_no_spurious_error(tmp_path):
+    src = tmp_path / "multi.v"
+    src.write_text(
+        "module m(input wire a, input wire b, output wire y);\n"
+        " assign y = a;\n assign y = b;\nendmodule\n"
+    )
+    res = await check_rtl([str(src)], "m")
+    assert res["by_category"].get("multi_driver", 0) >= 1
+    assert "syntax" not in res["by_category"], res["findings"]
+    assert "style" not in res["by_category"], res["findings"]

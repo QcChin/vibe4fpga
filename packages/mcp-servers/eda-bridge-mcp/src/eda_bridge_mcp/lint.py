@@ -69,6 +69,10 @@ VERILATOR_CATEGORIES = {
 }
 
 
+# Project-layout warnings that say nothing about the design itself.
+IGNORED_VERILATOR_CODES = {"DECLFILENAME"}
+
+
 def parse_verilator_output(text: str) -> list[dict]:
     """Parse Verilator lint output into structured findings."""
     findings: list[dict] = []
@@ -77,6 +81,8 @@ def parse_verilator_output(text: str) -> list[dict]:
         if not m:
             continue
         code = m.group(2)
+        if code in IGNORED_VERILATOR_CODES:
+            continue
         findings.append({
             "tool":     "verilator",
             "severity": m.group(1).lower(),
