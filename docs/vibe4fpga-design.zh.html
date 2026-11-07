@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <style>[hidden]{display:none!important} body{margin:0} img{max-width:100%}</style>
-<title>vibe4fpga v0.4 技术报告</title>
+<title>vibe4fpga 设计文档</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -174,13 +174,13 @@ footer { margin-top: 4rem; padding-top: 1.2rem; border-top: 1px solid var(--rule
 
 <div class="page">
 <header class="mast col">
-  <div class="kicker">技术报告 · vibe4fpga v0.4.0</div>
+  <div class="kicker">设计文档 · vibe4fpga</div>
   <h1>让工具说了算：面向 FPGA 开发的确定性 MCP 工具链与闭环验证</h1>
-  <p class="sub">从 8 个调用 LLM 的服务，到 5 个只返回事实的服务</p>
+  <p class="sub">模型负责写代码，工具负责判卷</p>
   <div class="meta">
     <div><b>作者</b>vibe4fpga contributors</div>
     <div><b>日期</b>2026-11</div>
-    <div><b>代码版本</b>bb8e5bb · c5af74c · 6993afe</div>
+    <div><b>组成</b>5 个 MCP 服务 · 50 个工具 · 7 个 skill</div>
     <div><b>工具链</b>Icarus 13.0 · Verilator 5.054 · Yosys 0.70</div>
   </div>
 </header>
@@ -188,17 +188,17 @@ footer { margin-top: 4rem; padding-top: 1.2rem; border-top: 1px solid var(--rule
 <section class="col">
   <div class="abstract">
     <div class="label">摘要</div>
-    <p>大语言模型（LLM）已经能写出看起来正确的 Verilog，但"看起来正确"和"能通过仿真与综合"之间仍有距离。vibe4fpga 是一组 Model Context Protocol（MCP）服务，为 Claude Code、Codex CLI、OpenCode 等编程 Agent 提供 FPGA 开发工具。它的 v0.3 版本在服务内部再次调用 LLM，生成 RTL、评审代码、给验证打分，再由第二次 LLM 调用检查第一次的输出。生成出来的代码从没经过仿真器。</p>
-    <p>本文描述 v0.4 的重构。新架构只遵守一条规则：<strong>MCP 工具只返回真实程序或解析器得出的事实，所有判断交给宿主模型</strong>。重构把服务从 8 个合并为 5 个。原有的 7 个调用 LLM 的工具中，5 个被删除，2 个改写为确定性实现；整个 LLM 客户端库也被删除。新增的 <code>check_rtl</code> 同时运行 Verilator 与 Yosys，确定性的 <code>score_verification</code> 在证据缺失时不给出 PASS。我们还在 CI 中加入了"检查 → 仿真 → 综合"的端到端闭环。</p>
-    <p>评估包括三部分。在 10 个注入缺陷的样例上，工具链检出全部 6 类结构性缺陷，干净设计零误报，另外 3 类判断性缺陷都没有检出，说明了工具与模型的分工边界。UART 示例由旧管线生成并"通过了模型自检"，第一次真正仿真时 6 个用例全部失败，排查后找到 1 个违反 spec 的 RTL 缺陷和 3 个 testbench 缺陷。在三个示例上，结构检查耗时约 40 ms，仿真 21 到 84 ms，iCE40 综合 390 到 430 ms。</p>
-    <p class="keywords"><b>关键词：</b>FPGA，硬件描述语言，大语言模型，Model Context Protocol，形式化与仿真验证，EDA 工具链</p>
+    <p>大语言模型（LLM）已经能写出看起来正确的 Verilog，但"看起来正确"和"能通过仿真与综合"之间仍有距离。阅读代码的人和阅读代码的模型都可能被一处锁存器、一处多驱动，或者一个只在特定输入序列下才出现的状态机漏洞骗过。</p>
+    <p>vibe4fpga 是一组 Model Context Protocol（MCP）服务，为 Claude Code、Codex CLI、OpenCode 等编程 Agent 提供 FPGA 开发工具。它的设计围绕一条规则：<strong>MCP 工具只返回真实程序或解析器得出的事实，所有判断交给宿主模型</strong>。系统由 5 个服务、50 个工具组成，全部确定性，服务内部不调用 LLM，用户也不需要额外配置 API key。核心是一个"检查 → 仿真 → 综合"的闭环：<code>check_rtl</code> 同时运行 Verilator 与 Yosys，确定性的 <code>score_verification</code> 在证据不足时不会给出 PASS。工作流知识以宿主侧 skill 的形式提供，单一来源生成三种宿主所需的文件。</p>
+    <p>评估分三部分。在 10 个注入缺陷的样例上，工具链检出全部 6 类结构性缺陷，干净设计零误报；另外 3 类需要设计意图才能判断的缺陷没有检出，这正是设计中划给宿主模型的部分。在一个由 LLM 生成并经过模型代码审查的 UART 接收器上，第一次仿真时 6 个用例全部失败，排查后找到 1 个违反 spec 的 RTL 缺陷和 3 个 testbench 缺陷。在三个示例上，结构检查约 40 ms，仿真 21 到 84 ms，iCE40 综合 390 到 430 ms，一轮闭环不到 0.6 秒。</p>
+    <p class="keywords"><b>关键词：</b>FPGA，硬件描述语言，大语言模型，Model Context Protocol，仿真验证，EDA 工具链</p>
   </div>
 
   <nav class="toc" aria-label="目录">
     <ol>
       <li><a href="#s1"><span class="n">1</span>引言</a></li>
       <li><a href="#s2"><span class="n">2</span>背景与相关工作</a></li>
-      <li><a href="#s3"><span class="n">3</span>v0.3 的问题</a></li>
+      <li><a href="#s3"><span class="n">3</span>设计目标</a></li>
       <li><a href="#s4"><span class="n">4</span>设计</a></li>
       <li><a href="#s5"><span class="n">5</span>实现</a></li>
       <li><a href="#s6"><span class="n">6</span>评估</a></li>
@@ -212,14 +212,14 @@ footer { margin-top: 4rem; padding-top: 1.2rem; border-top: 1px solid var(--rule
 
 <section class="col" id="s1">
   <h2><span class="n">1</span>引言</h2>
-  <p>FPGA 设计的错误代价不对称。软件里写错的一行通常在下一次运行时暴露，RTL 里写错的一行可能在综合后变成一个锁存器、一处多驱动，或者一个只在帧错误之后才出现的状态机漏洞。这类错误能骗过阅读代码的人，也能骗过阅读代码的模型。</p>
-  <p>近年的研究表明，LLM 生成 Verilog 的能力在快速提高<sup class="cite"><a href="#r2">[2]</a></sup><sup class="cite"><a href="#r3">[3]</a></sup><sup class="cite"><a href="#r4">[4]</a></sup>，而把编译器和仿真器的反馈送回模型可以继续提高成功率<sup class="cite"><a href="#r5">[5]</a></sup>。这些工作的共同前提是，评判结果的必须是工具，不能是模型本身。</p>
-  <p>vibe4fpga 想把这条前提落实到日常使用的编程 Agent 中。它通过 MCP<sup class="cite"><a href="#r1">[1]</a></sup> 向 Agent 提供项目扫描、RTL 检查、仿真、综合、波形分析等工具。v0.3 版本在实践中偏离了上述前提：服务内部藏着第二个 LLM，它负责写代码，也负责宣布代码合格。本文的 v0.4 重构纠正了这一点。</p>
+  <p>FPGA 设计的错误代价不对称。软件里写错的一行通常在下一次运行时暴露；RTL 里写错的一行，可能在综合后变成一个锁存器、一处多驱动，或者一个只在帧错误之后才出现的状态机漏洞。这类错误在代码里往往看起来是合理的。</p>
+  <p>近年的研究表明，LLM 生成 Verilog 的能力在快速提高<sup class="cite"><a href="#r2">[2]</a></sup><sup class="cite"><a href="#r3">[3]</a></sup><sup class="cite"><a href="#r4">[4]</a></sup>，而把编译器和仿真器的反馈送回模型可以进一步提高成功率<sup class="cite"><a href="#r5">[5]</a></sup>。这些工作有一个共同前提：评判结果的是工具，不是模型本身。</p>
+  <p>vibe4fpga 想把这条前提带进日常使用的编程 Agent。它通过 MCP<sup class="cite"><a href="#r1">[1]</a></sup> 向 Agent 提供项目扫描、RTL 检查、仿真、综合、波形分析等工具。一个直接的做法是在服务内部再调用一个模型，让它生成代码、评审代码、给出分数；我们没有这样做。本文解释原因，并描述在"工具只返回事实"这一约束下系统是怎样设计的。</p>
   <p>本文的贡献如下：</p>
   <ol class="contrib">
-    <li>提出并实施"工具返回事实、宿主负责判断"的 MCP 边界规则。服务内部的 7 个 LLM 工具中，5 个删除，2 个改为确定性实现，用户不再需要单独的 API key（§4.1）。</li>
+    <li>提出"工具返回事实、宿主负责判断"的 MCP 边界规则，并以此划分系统中模型与工具的职责（§4.1）。</li>
     <li>设计双引擎的结构检查 <code>check_rtl</code> 和带证据门槛的确定性评分 <code>score_verification</code>，并把"检查 → 仿真 → 综合"闭环放进 CI（§4.3 至 §4.5）。</li>
-    <li>把工作流知识从服务端的 prompt 移到宿主侧 skill，用 <code>skill.yaml</code> 作为唯一来源，跨服务的工具引用对照真实工具列表校验（§4.6）。</li>
+    <li>以宿主侧 skill 承载工作流知识，用 <code>skill.yaml</code> 作为唯一来源，跨服务的工具引用对照真实工具列表校验（§4.6）。</li>
     <li>用缺陷注入、真实案例和性能测量评估这套方案，并如实报告它检不出的缺陷类别（§6、§7）。</li>
   </ol>
 </section>
@@ -227,148 +227,150 @@ footer { margin-top: 4rem; padding-top: 1.2rem; border-top: 1px solid var(--rule
 <section class="col" id="s2">
   <h2><span class="n">2</span>背景与相关工作</h2>
   <h3><span class="n">2.1</span>LLM 生成 RTL</h3>
-  <p>VerilogEval<sup class="cite"><a href="#r2">[2]</a></sup> 和 RTLLM<sup class="cite"><a href="#r3">[3]</a></sup> 建立了 Verilog 生成的基准，以仿真是否通过作为评判标准。RTLCoder<sup class="cite"><a href="#r4">[4]</a></sup> 用开源数据集训练了较小的专用模型。ChipNeMo<sup class="cite"><a href="#r6">[6]</a></sup> 研究了芯片设计领域的模型适配。AutoChip<sup class="cite"><a href="#r5">[5]</a></sup> 把编译错误和仿真结果反馈给模型，进行多轮修复。本文不训练模型，也不提出新的生成方法，关注的是工程层面：Agent 在日常开发中调用的工具应该返回什么，评判权应该放在哪里。</p>
+  <p>VerilogEval<sup class="cite"><a href="#r2">[2]</a></sup> 和 RTLLM<sup class="cite"><a href="#r3">[3]</a></sup> 建立了 Verilog 生成的基准，以仿真是否通过作为评判标准。RTLCoder<sup class="cite"><a href="#r4">[4]</a></sup> 用开源数据集训练了较小的专用模型。ChipNeMo<sup class="cite"><a href="#r6">[6]</a></sup> 研究了芯片设计领域的模型适配。AutoChip<sup class="cite"><a href="#r5">[5]</a></sup> 把编译错误和仿真结果反馈给模型做多轮修复。本文不训练模型，也不提出新的生成方法，关注的是工程层面：Agent 在日常开发中调用的工具应该返回什么，评判权应该放在哪里。</p>
   <h3><span class="n">2.2</span>Model Context Protocol</h3>
-  <p>MCP<sup class="cite"><a href="#r1">[1]</a></sup> 定义了 Agent 宿主与工具服务之间基于 JSON-RPC 的协议。服务通过 stdio 声明一组工具及其参数，宿主负责规划、选择工具、多轮对话和重试。由于规划循环已经在宿主里，服务端再实现一个循环是重复建设。这一点是 v0.4 设计的出发点之一。</p>
+  <p>MCP<sup class="cite"><a href="#r1">[1]</a></sup> 定义了 Agent 宿主与工具服务之间基于 JSON-RPC 的协议。服务通过 stdio 声明一组工具及其参数，宿主负责规划、选择工具、多轮对话和重试。规划循环已经在宿主里，服务端没有必要再实现一个。这一点是本文设计的出发点之一。</p>
   <h3><span class="n">2.3</span>开源 EDA 工具</h3>
-  <p>Verilator<sup class="cite"><a href="#r7">[7]</a></sup> 提供快速的 lint 和仿真编译；Yosys<sup class="cite"><a href="#r8">[8]</a></sup> 做综合和网表级检查，与 nextpnr<sup class="cite"><a href="#r11">[11]</a></sup> 构成到比特流的开源流程；Icarus Verilog<sup class="cite"><a href="#r9">[9]</a></sup> 是事件驱动仿真器；slang<sup class="cite"><a href="#r10">[10]</a></sup> 是完整的 SystemVerilog 前端，提供 Python 绑定 pyslang。这些工具都能在 macOS、Windows 和 Linux 上安装，这让"每次提交都跑真实工具链"在 CI 中可行。</p>
+  <p>Verilator<sup class="cite"><a href="#r7">[7]</a></sup> 提供快速的 lint 和仿真编译；Yosys<sup class="cite"><a href="#r8">[8]</a></sup> 做综合和网表级检查，与 nextpnr<sup class="cite"><a href="#r11">[11]</a></sup> 构成到比特流的开源流程；Icarus Verilog<sup class="cite"><a href="#r9">[9]</a></sup> 是事件驱动仿真器；slang<sup class="cite"><a href="#r10">[10]</a></sup> 是完整的 SystemVerilog 前端，提供 Python 绑定 pyslang。这些工具都能在 macOS、Windows 和 Linux 上安装，所以在 CI 中每次提交都跑一遍真实工具链是可行的。</p>
 </section>
 
 <section class="col" id="s3">
-  <h2><span class="n">3</span>v0.3 的问题</h2>
-  <p>v0.3 有 8 个 MCP 服务和 3 个共享库，共约 1.1 万行源码。其中 4 个服务通过共享的 <code>llm-client</code> 再调用一次 LLM。图 1 左侧是它的结构。我们审查代码后发现五类问题。</p>
-  <ul>
-    <li><strong>评判者就是作者。</strong><code>spec_to_rtl</code> 的第 5 阶段让第二次 LLM 调用审查第一次的输出，按"100 减去每个 FAIL 扣 12 分"打分，60 分算通过。生成的代码从没被 lint 或编译。</li>
-    <li><strong>两层 LLM。</strong>宿主模型调用工具，工具再调用另一个模型。用户要配置两套 API key，成本和延迟翻倍，宿主看不到中间推理，也无法纠正它。</li>
-    <li><strong>评分接受空证据。</strong>旧的 <code>score_verification</code> 在不提供任何报告时给出 100 分 PASS。</li>
-    <li><strong>解析靠正则。</strong>项目扫描用正则表达式识别模块和实例，同一文件里的多个模块会把实例全部算到第一个模块名下。</li>
-    <li><strong>范围铺得过宽。</strong>8 个服务里，Vivado、Quartus 两条路径在 CI 中实际都被跳过。测试约 1,460 行，大多是握手测试。<code>make test</code> 在第二个包就中断了。</li>
-  </ul>
-</section>
-
-<figure>
-  <div class="fig-body">
-  <svg viewBox="0 0 985 470" role="img" aria-label="架构对比：v0.3 中宿主调用的 4 个服务内部再次调用 LLM，评判也由 LLM 完成；v0.4 中 5 个服务只调用 EDA 程序，评判权回到宿主和工具。">
-    <defs>
-      <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="sv-ink2"/></marker>
-      <marker id="ahw" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="sv-s2"/></marker>
-      <marker id="aha" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="sv-acc"/></marker>
-    </defs>
-    <!-- column titles -->
-    <text x="230" y="26" text-anchor="middle" font-size="15" font-weight="700" class="sv-ink">v0.3：服务内部再调用 LLM</text>
-    <text x="725" y="26" text-anchor="middle" font-size="15" font-weight="700" class="sv-ink">v0.4：服务只调用程序</text>
-    <line x1="480" y1="10" x2="480" y2="460" class="sv-rule" stroke-dasharray="3 4"/>
-
-    <!-- LEFT: v0.3 -->
-    <rect x="130" y="48" width="200" height="46" rx="4" class="sv-box-acc"/>
-    <text x="230" y="70" text-anchor="middle" font-size="13" font-weight="700" class="sv-ink">宿主 Agent</text>
-    <text x="230" y="86" text-anchor="middle" font-size="11" class="sv-ink2">Claude Code / Codex / OpenCode</text>
-
-    <!-- LLM services row -->
-    <g font-size="11.5">
-      <rect x="18" y="150" width="104" height="44" rx="4" class="sv-box"/>
-      <text x="70" y="170" text-anchor="middle" class="sv-ink t-mono">fpga-project</text>
-      <text x="70" y="185" text-anchor="middle" font-size="10" class="sv-muted">spec_to_rtl …</text>
-      <rect x="130" y="150" width="104" height="44" rx="4" class="sv-box"/>
-      <text x="182" y="170" text-anchor="middle" class="sv-ink t-mono">verify</text>
-      <text x="182" y="185" text-anchor="middle" font-size="10" class="sv-muted">generate_tb …</text>
-      <rect x="242" y="150" width="104" height="44" rx="4" class="sv-box"/>
-      <text x="294" y="170" text-anchor="middle" class="sv-ink t-mono">waveform-rs</text>
-      <text x="294" y="185" text-anchor="middle" font-size="10" class="sv-muted">debug_waveform</text>
-      <rect x="354" y="150" width="104" height="44" rx="4" class="sv-box"/>
-      <text x="406" y="170" text-anchor="middle" class="sv-ink t-mono">instrument</text>
-      <text x="406" y="185" text-anchor="middle" font-size="10" class="sv-muted">analyze_diff</text>
-    </g>
-    <line x1="230" y1="94" x2="70" y2="148" class="sv-line" marker-end="url(#ah)"/>
-    <line x1="230" y1="94" x2="182" y2="148" class="sv-line" marker-end="url(#ah)"/>
-    <line x1="230" y1="94" x2="294" y2="148" class="sv-line" marker-end="url(#ah)"/>
-    <line x1="230" y1="94" x2="406" y2="148" class="sv-line" marker-end="url(#ah)"/>
-    <text x="350" y="122" font-size="11" class="sv-ink2">调用工具</text>
-
-    <!-- llm-client -->
-    <rect x="70" y="262" width="320" height="40" rx="4" class="sv-box-warn"/>
-    <text x="230" y="287" text-anchor="middle" font-size="12.5" font-weight="700" class="sv-s2">llm-client（第二个 LLM，单独的 API key）</text>
-    <g class="sv-st-s2" stroke-width="1.4">
-      <line x1="70" y1="194" x2="150" y2="260" marker-end="url(#ahw)"/>
-      <line x1="182" y1="194" x2="205" y2="260" marker-end="url(#ahw)"/>
-      <line x1="294" y1="194" x2="255" y2="260" marker-end="url(#ahw)"/>
-      <line x1="406" y1="194" x2="310" y2="260" marker-end="url(#ahw)"/>
-    </g>
-    <text x="400" y="236" font-size="11" class="sv-s2">写代码、评审、打分</text>
-
-    <!-- the self-judging loop -->
-    <path d="M 120 302 C 120 352, 340 352, 340 302" class="sv-st-s2" stroke-width="1.4" marker-end="url(#ahw)"/>
-    <text x="230" y="370" text-anchor="middle" font-size="11.5" class="sv-s2">第二次调用审查第一次的输出</text>
-
-    <!-- EDA tools, barely used -->
-    <rect x="130" y="398" width="200" height="40" rx="4" class="sv-box"/>
-    <text x="230" y="417" text-anchor="middle" font-size="12" class="sv-ink">EDA 工具</text>
-    <text x="230" y="431" text-anchor="middle" font-size="10" class="sv-muted">生成的 RTL 从不经过这里</text>
-    <line x1="230" y1="355" x2="230" y2="396" class="sv-rule" stroke-dasharray="2 4"/>
-
-    <!-- RIGHT: v0.4 -->
-    <rect x="575" y="48" width="300" height="46" rx="4" class="sv-box-acc"/>
-    <text x="725" y="70" text-anchor="middle" font-size="13" font-weight="700" class="sv-ink">宿主 Agent（唯一的模型）</text>
-    <text x="725" y="86" text-anchor="middle" font-size="11" class="sv-ink2">写 RTL / testbench，做判断</text>
-
-    <g font-size="11.5">
-      <rect x="500" y="150" width="88" height="44" rx="4" class="sv-box"/>
-      <text x="544" y="170" text-anchor="middle" class="sv-ink t-mono">project</text>
-      <text x="544" y="185" text-anchor="middle" font-size="10" class="sv-muted">6 · pyslang</text>
-      <rect x="596" y="150" width="100" height="44" rx="4" class="sv-box-acc"/>
-      <text x="646" y="170" text-anchor="middle" class="sv-ink t-mono">eda-bridge</text>
-      <text x="646" y="185" text-anchor="middle" font-size="10" class="sv-ink2">23 · 合并 3 个</text>
-      <rect x="704" y="150" width="88" height="44" rx="4" class="sv-box"/>
-      <text x="748" y="170" text-anchor="middle" class="sv-ink t-mono">waveform</text>
-      <text x="748" y="185" text-anchor="middle" font-size="10" class="sv-muted">7 · Rust</text>
-      <rect x="800" y="150" width="70" height="44" rx="4" class="sv-box"/>
-      <text x="835" y="170" text-anchor="middle" class="sv-ink t-mono">instr.</text>
-      <text x="835" y="185" text-anchor="middle" font-size="10" class="sv-muted">8</text>
-      <rect x="878" y="150" width="70" height="44" rx="4" class="sv-box"/>
-      <text x="913" y="170" text-anchor="middle" class="sv-ink t-mono">datash.</text>
-      <text x="913" y="185" text-anchor="middle" font-size="10" class="sv-muted">6</text>
-    </g>
-    <g class="sv-line">
-      <line x1="725" y1="94" x2="544" y2="148" marker-end="url(#ah)"/>
-      <line x1="725" y1="94" x2="646" y2="148" marker-end="url(#ah)"/>
-      <line x1="725" y1="94" x2="748" y2="148" marker-end="url(#ah)"/>
-      <line x1="725" y1="94" x2="835" y2="148" marker-end="url(#ah)"/>
-      <line x1="725" y1="94" x2="913" y2="148" marker-end="url(#ah)"/>
-    </g>
-
-    <!-- real programs -->
-    <rect x="530" y="262" width="390" height="40" rx="4" class="sv-box"/>
-    <text x="725" y="280" text-anchor="middle" font-size="12.5" font-weight="700" class="sv-ink">真实程序与解析器</text>
-    <text x="725" y="295" text-anchor="middle" font-size="10.5" class="sv-ink2 t-mono">iverilog · verilator · yosys · nextpnr · pyslang · vcd</text>
-    <g class="sv-line">
-      <line x1="544" y1="194" x2="600" y2="260" marker-end="url(#ah)"/>
-      <line x1="646" y1="194" x2="680" y2="260" marker-end="url(#ah)"/>
-      <line x1="748" y1="194" x2="760" y2="260" marker-end="url(#ah)"/>
-      <line x1="835" y1="194" x2="830" y2="260" marker-end="url(#ah)"/>
-    </g>
-    <text x="900" y="236" font-size="11" class="sv-ink2" text-anchor="end">运行</text>
-
-    <!-- facts back up to host -->
-    <path d="M 935 282 C 960 230, 960 90, 877 71" class="sv-st-acc" stroke-width="1.6" marker-end="url(#aha)"/>
-    <text x="964" y="176" font-size="11.5" class="sv-acc" text-anchor="middle" transform="rotate(90 964 176)">返回事实（JSON）</text>
-
-    <rect x="575" y="398" width="300" height="40" rx="4" class="sv-box"/>
-    <text x="725" y="417" text-anchor="middle" font-size="12" class="sv-ink">无 LLM 调用 · 无 API key</text>
-    <text x="725" y="431" text-anchor="middle" font-size="10" class="sv-muted">同样的输入永远得到同样的输出</text>
-  </svg>
+  <h2><span class="n">3</span>设计目标</h2>
+  <p>我们为系统设定了五个目标。后文的每一个设计决定都可以追溯到其中一个或几个。</p>
+  <div class="tbl">
+  <table>
+    <thead><tr><th>目标</th><th>含义</th><th>对应设计</th></tr></thead>
+    <tbody>
+      <tr><td><strong>G1 评判可信</strong></td><td>代码是否合格由真实工具决定，模型不能给自己的输出打分</td><td>§4.1 边界规则，§4.3 闭环</td></tr>
+      <tr><td><strong>G2 结果可复现</strong></td><td>同样的输入永远得到同样的输出，宿主能看到每一步的证据</td><td>§4.1，全部工具确定性</td></tr>
+      <tr><td><strong>G3 零额外配置</strong></td><td>不要求用户为工具另配模型或 API key，只依赖宿主已有的模型</td><td>§4.1，服务内不调用 LLM</td></tr>
+      <tr><td><strong>G4 宿主无关</strong></td><td>Claude Code、Codex、OpenCode 用同一套服务和同一份工作流知识</td><td>§4.2 MCP 服务，§4.6 单一来源</td></tr>
+      <tr><td><strong>G5 跨平台</strong></td><td>macOS 和 Windows 都是一级目标，中文 Windows 不乱码，长路径可用</td><td>§5.2 共享平台库</td></tr>
+    </tbody>
+  </table>
   </div>
-  <figcaption><span class="fig-no">图 1</span>架构对比。左：v0.3 中 4 个服务通过 <code>llm-client</code> 调用第二个模型，写代码和宣布代码合格都由它完成（橙色虚线）。生成的 RTL 不经过 EDA 工具。右：v0.4 删除了这条路径，服务只调用真实程序，把可复现的事实交回宿主。方框中的数字是工具数量。</figcaption>
-</figure>
+</section>
 
 <section class="col" id="s4">
   <h2><span class="n">4</span>设计</h2>
   <h3><span class="n">4.1</span>边界规则：工具返回事实</h3>
-  <p>v0.4 的所有设计都从一条规则推出：<strong>MCP 工具必须返回某个程序或解析器得出的事实；判断，包括 spec 意图、根因和修复方案的选择，属于宿主模型。</strong>这条规则直接带来三个结果。第一，服务内不再有 LLM 调用，也就不再需要 API key。第二，工具输出可复现，同样的输入永远得到同样的 JSON。第三，宿主可以看到每一步的证据，并对它负责。</p>
-  <p>规则也划出了工具做不到的部分。跨时钟域意图、复位是否覆盖了所有状态、行为是否符合 spec，这些没有通用的程序可以证明。v0.4 不去假装它们能被自动判定，而是在 skill 中明确要求宿主把这些结论标注为"判断"，与工具给出的事实分开报告（§4.6）。</p>
-
-  <h3><span class="n">4.2</span>服务划分</h3>
-  <p>按外部依赖的边界，v0.4 把 8 个服务合并为 5 个（表 1）。<code>eda-bridge-mcp</code> 吸收了原来的 <code>yosys-mcp</code>、<code>quartus-mcp</code> 和 <code>verify-mcp</code>，因为它们做的是同一件事：启动外部 EDA 程序并解析输出。工具总数从 53 个变为 50 个，调用 LLM 的工具从 7 个变为 0 个：<code>spec_to_rtl</code>、<code>review_rtl</code>、<code>suggest_timing_fix</code>、<code>generate_testbench</code>、<code>debug_waveform</code> 被删除（最后一个由确定性的 <code>detect_anomalies</code> 取代），<code>score_verification</code> 和 <code>analyze_instrument_diff</code> 保留接口但改为确定性实现。</p>
+  <p>系统的所有设计都从一条规则推出：<strong>MCP 工具必须返回某个程序或解析器得出的事实；判断，包括 spec 意图、根因和修复方案的选择，属于宿主模型。</strong></p>
+  <p>这条规则针对的是一个看起来很自然的做法：在服务内部再调用一个模型，让它生成 RTL、评审代码、给验证打分。我们比较了两种方案（表 1），选择了后者。</p>
 </section>
+
+<figure class="narrow">
+  <div class="tbl">
+  <table>
+    <thead><tr><th>维度</th><th>服务内调用 LLM</th><th>服务只返回事实（本文）</th></tr></thead>
+    <tbody>
+      <tr><td>谁判定合格</td><td>模型，可能就是写代码的同一个模型</td><td>Verilator、Yosys、Icarus 等真实程序</td></tr>
+      <tr><td>可复现性</td><td>同样的输入可能得到不同的结论</td><td>同样的输入得到同样的 JSON</td></tr>
+      <tr><td>可见性</td><td>宿主只看到结论，看不到中间推理</td><td>宿主看到每条证据：文件、行号、类别、仿真时间</td></tr>
+      <tr><td>配置与成本</td><td>需要第二套模型和 API key，调用成本和延迟叠加</td><td>只用宿主已有的模型</td></tr>
+      <tr><td>做不到的事</td><td>容易被包装成"已检查"</td><td>明确交给宿主，并要求标注为"判断"</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <figcaption><span class="fig-no">表 1</span>两种工具边界的对比。宿主本身就是一个能力很强的模型，规划循环也在宿主里；服务端再放一个模型，带来的主要是第二个不可验证的判断者。</figcaption>
+</figure>
+
+<section class="col">
+  <p>规则也划出了工具做不到的部分。跨时钟域意图、复位是否覆盖了所有状态、行为是否符合 spec，这些没有通用的程序可以证明。系统不假装它们能被自动判定，而是在 skill 中要求宿主把这些结论标注为"判断"，与工具给出的事实分开报告（§4.6）。</p>
+
+  <h3><span class="n">4.2</span>系统组成</h3>
+  <p>系统按外部依赖划分为 5 个服务（图 1、表 2）。<code>eda-bridge-mcp</code> 承担所有需要启动外部 EDA 程序的工作，因为这类工作的模式一致：组装命令、启动子进程、解析输出、归类错误。其余服务各自围绕一种数据工作：源码、波形、实测信号、文档。</p>
+</section>
+
+<figure>
+  <div class="fig-body">
+  <svg viewBox="0 0 960 420" role="img" aria-label="系统架构：宿主 Agent 通过 MCP 调用 5 个服务，服务调用真实程序与解析器，把可复现的事实以 JSON 返回给宿主；宿主侧 skill 规定工作流，宿主是系统里唯一的模型。">
+    <defs>
+      <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="sv-ink2"/></marker>
+      <marker id="aha" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="sv-acc"/></marker>
+    </defs>
+    <!-- band labels -->
+    <g font-size="11" class="sv-muted" text-anchor="end">
+      <text x="92" y="66">宿主层</text>
+      <text x="92" y="188">服务层</text>
+      <text x="92" y="204">（MCP）</text>
+      <text x="92" y="317">程序层</text>
+    </g>
+    <line x1="100" y1="118" x2="940" y2="118" class="sv-rule" stroke-dasharray="3 4"/>
+    <line x1="100" y1="252" x2="940" y2="252" class="sv-rule" stroke-dasharray="3 4"/>
+
+    <!-- host -->
+    <rect x="300" y="30" width="360" height="62" rx="4" class="sv-box-acc"/>
+    <text x="480" y="56" text-anchor="middle" font-size="14" font-weight="700" class="sv-ink">宿主 Agent（系统里唯一的模型）</text>
+    <text x="480" y="76" text-anchor="middle" font-size="11" class="sv-ink2">Claude Code / Codex / OpenCode · 写 RTL 与 testbench，做判断</text>
+    <!-- skills -->
+    <rect x="700" y="34" width="230" height="54" rx="4" class="sv-box"/>
+    <text x="815" y="56" text-anchor="middle" font-size="12" font-weight="700" class="sv-ink">宿主侧 skill</text>
+    <text x="815" y="74" text-anchor="middle" font-size="10.5" class="sv-ink2 t-mono">spec2rtl · code_review · …</text>
+    <line x1="698" y1="61" x2="662" y2="61" class="sv-line" marker-end="url(#ah)"/>
+    <text x="680" y="104" text-anchor="middle" font-size="10" class="sv-muted">规定流程</text>
+
+    <!-- services -->
+    <g font-size="11.5">
+      <rect x="100" y="156" width="150" height="56" rx="4" class="sv-box"/>
+      <text x="175" y="178" text-anchor="middle" class="sv-ink t-mono">fpga-project-mcp</text>
+      <text x="175" y="196" text-anchor="middle" font-size="10" class="sv-muted">6 · 源码结构</text>
+      <rect x="265" y="156" width="170" height="56" rx="4" class="sv-box-acc"/>
+      <text x="350" y="178" text-anchor="middle" class="sv-ink t-mono">eda-bridge-mcp</text>
+      <text x="350" y="196" text-anchor="middle" font-size="10" class="sv-ink2">23 · 检查 / 仿真 / 综合 / 评分</text>
+      <rect x="450" y="156" width="150" height="56" rx="4" class="sv-box"/>
+      <text x="525" y="178" text-anchor="middle" class="sv-ink t-mono">waveform-mcp-rs</text>
+      <text x="525" y="196" text-anchor="middle" font-size="10" class="sv-muted">7 · 波形（Rust）</text>
+      <rect x="615" y="156" width="150" height="56" rx="4" class="sv-box"/>
+      <text x="690" y="178" text-anchor="middle" class="sv-ink t-mono">instrument-mcp</text>
+      <text x="690" y="196" text-anchor="middle" font-size="10" class="sv-muted">8 · 实测信号</text>
+      <rect x="780" y="156" width="150" height="56" rx="4" class="sv-box"/>
+      <text x="855" y="178" text-anchor="middle" class="sv-ink t-mono">datasheet-mcp</text>
+      <text x="855" y="196" text-anchor="middle" font-size="10" class="sv-muted">6 · 文档检索</text>
+    </g>
+    <g class="sv-line">
+      <line x1="420" y1="92" x2="175" y2="154" marker-end="url(#ah)"/>
+      <line x1="450" y1="92" x2="350" y2="154" marker-end="url(#ah)"/>
+      <line x1="480" y1="92" x2="525" y2="154" marker-end="url(#ah)"/>
+      <line x1="510" y1="92" x2="690" y2="154" marker-end="url(#ah)"/>
+      <line x1="540" y1="92" x2="855" y2="154" marker-end="url(#ah)"/>
+    </g>
+    <text x="610" y="128" font-size="11" class="sv-ink2">MCP 调用（stdio JSON-RPC）</text>
+
+    <!-- programs -->
+    <g font-size="10.5" class="t-mono">
+      <rect x="100" y="290" width="150" height="44" rx="4" class="sv-box"/>
+      <text x="175" y="317" text-anchor="middle" class="sv-ink2">pyslang</text>
+      <rect x="265" y="290" width="170" height="44" rx="4" class="sv-box"/>
+      <text x="350" y="309" text-anchor="middle" class="sv-ink2">iverilog · verilator</text>
+      <text x="350" y="325" text-anchor="middle" class="sv-ink2">yosys · nextpnr · vivado</text>
+      <rect x="450" y="290" width="150" height="44" rx="4" class="sv-box"/>
+      <text x="525" y="317" text-anchor="middle" class="sv-ink2">VCD / FST 解析器</text>
+      <rect x="615" y="290" width="150" height="44" rx="4" class="sv-box"/>
+      <text x="690" y="317" text-anchor="middle" class="sv-ink2">numpy · VISA</text>
+      <rect x="780" y="290" width="150" height="44" rx="4" class="sv-box"/>
+      <text x="855" y="317" text-anchor="middle" class="sv-ink2">Qdrant · embedding</text>
+    </g>
+    <g class="sv-line">
+      <line x1="175" y1="212" x2="175" y2="288" marker-end="url(#ah)"/>
+      <line x1="350" y1="212" x2="350" y2="288" marker-end="url(#ah)"/>
+      <line x1="525" y1="212" x2="525" y2="288" marker-end="url(#ah)"/>
+      <line x1="690" y1="212" x2="690" y2="288" marker-end="url(#ah)"/>
+      <line x1="855" y1="212" x2="855" y2="288" marker-end="url(#ah)"/>
+    </g>
+    <text x="358" y="268" font-size="10.5" class="sv-ink2">启动子进程</text>
+
+    <!-- facts back -->
+    <path d="M 175 336 L 175 352 L 20 352 L 20 22 L 380 22 L 380 28" class="sv-st-acc" stroke-width="1.6" fill="none" marker-end="url(#aha)"/>
+    <text x="200" y="16" font-size="11.5" class="sv-acc" text-anchor="middle">返回事实（JSON）</text>
+
+    <!-- invariant note -->
+    <text x="480" y="378" text-anchor="middle" font-size="12" font-weight="700" class="sv-ink">服务层与程序层不调用任何 LLM · 不需要 API key</text>
+    <text x="480" y="398" text-anchor="middle" font-size="11" class="sv-muted">同样的输入永远得到同样的输出</text>
+  </svg>
+  </div>
+  <figcaption><span class="fig-no">图 1</span>系统架构。宿主是系统里唯一的模型，按 skill 规定的流程调用 5 个 MCP 服务；服务只启动真实程序和解析器，把可复现的事实交回宿主（青色）。方框中的数字是工具数量，<code>eda-bridge-mcp</code> 是闭环的核心。</figcaption>
+</figure>
+
 
 <figure class="narrow">
   <div class="tbl">
@@ -383,12 +385,12 @@ footer { margin-top: 4rem; padding-top: 1.2rem; border-top: 1px solid var(--rule
     </tbody>
   </table>
   </div>
-  <figcaption><span class="fig-no">表 1</span>v0.4 的 5 个服务。共 50 个工具，全部确定性，不调用 LLM。</figcaption>
+  <figcaption><span class="fig-no">表 2</span>5 个服务。共 50 个工具，全部确定性，不调用 LLM。</figcaption>
 </figure>
 
 <section class="col">
   <h3><span class="n">4.3</span>闭环</h3>
-  <p>图 2 是 v0.4 的主工作流。宿主写 RTL，然后依次调用三个工具。每个工具都可能把流程打回宿主，而且返回的是可以定位的证据（文件、行号、类别、仿真时间），不是一个分数。只有工具全部放行，宿主才进入下一步。<code>score_verification</code> 处在最后，它只汇总前面的证据，不产生新的判断。</p>
+  <p>图 2 是主工作流。宿主写 RTL，然后依次调用三个工具。每个工具都可能把流程打回宿主，并且返回的是可以定位的证据（文件、行号、类别、仿真时间），而不是一个分数。只有全部放行，宿主才进入下一步。<code>score_verification</code> 处在最后，它汇总前面的证据，不产生新的判断。</p>
 </section>
 
 <figure>
@@ -457,16 +459,17 @@ footer { margin-top: 4rem; padding-top: 1.2rem; border-top: 1px solid var(--rule
     <text x="95" y="78" text-anchor="middle" font-size="10.5" class="sv-muted">判断类问题标注为判断</text>
   </svg>
   </div>
-  <figcaption><span class="fig-no">图 2</span>v0.4 的闭环。宿主模型写代码，三个确定性工具依次放行。任何一步失败都带着可以定位的证据回到宿主（橙色），而不是一个分数。上方灰字是 skill 规定的规则，下方耗时取自 §6.3 的实测中位数。</figcaption>
+  <figcaption><span class="fig-no">图 2</span>闭环。宿主模型写代码，三个确定性工具依次放行。任何一步失败都带着可以定位的证据回到宿主（橙色），而不是一个分数。上方灰字是 skill 规定的规则，下方耗时取自 §6.3 的实测中位数。</figcaption>
 </figure>
 
 <section class="col">
   <h3><span class="n">4.4</span>双引擎结构检查</h3>
-  <p><code>check_rtl</code> 并行运行两个视角不同的工具。Verilator 的 <code>--lint-only -Wall</code> 在语句层面工作，擅长发现位宽不匹配、阻塞与非阻塞赋值混用、组合逻辑顺序问题。Yosys 的 <code>proc; flatten; check</code> 在展开后的网表上工作，擅长发现推断出的锁存器、多驱动、未驱动线网和组合环。两者的输出被统一为 <code>{tool, severity, category, rule, file, line, message}</code>，类别词汇与旧的 LLM 评审清单保持一致，方便宿主按类别处理。</p>
-  <p>两个引擎有重叠也有互补。§6.1 的实验显示，多驱动只被 Yosys 检出，位宽和赋值类型问题只被 Verilator 检出。工具缺失时，<code>tools_missing</code> 字段会列出没有运行的检查，skill 要求宿主如实告诉用户，不能用猜测代替。</p>
+  <p><code>check_rtl</code> 并行运行两个视角不同的工具。Verilator 的 <code>--lint-only -Wall</code> 在语句层面工作，擅长发现位宽不匹配、阻塞与非阻塞赋值混用、组合逻辑顺序问题。Yosys 的 <code>proc; flatten; check</code> 在展开后的网表上工作，擅长发现推断出的锁存器、多驱动、未驱动线网和组合环。两者的输出被统一为 <code>{tool, severity, category, rule, file, line, message}</code>，宿主可以直接按类别处理。</p>
+  <p>选两个引擎而不是一个，是因为它们互补。§6.1 的实验显示，多驱动只被 Yosys 检出，位宽和赋值类型问题只被 Verilator 检出。工具缺失时，<code>tools_missing</code> 字段列出没有运行的检查，skill 要求宿主如实告诉用户，不能用猜测代替。</p>
 
   <h3><span class="n">4.5</span>带证据门槛的评分</h3>
-  <p><code>score_verification</code> 是一个纯函数。它解析 lint、仿真、形式验证和综合报告，按表 2 扣分。和 v0.3 相比有两处关键变化：spec 条款的 PASS/FAIL 由宿主读 spec 后作为输入提供，评分器只负责计分；另外加入了证据门槛。</p>
+  <p><code>score_verification</code> 是一个纯函数。它解析 lint、仿真、形式验证和综合报告，按表 3 扣分。spec 条款是否满足需要读 spec，因此由宿主判断后作为输入传入，评分器只负责计分。</p>
+  <p>评分器的关键设计是证据门槛：没有证据就不能得出"通过"。如果只按扣分计算，一个什么报告都不交的设计会得到满分。所以缺少 lint 或仿真报告，或者仿真日志里既没有 PASS 也没有 FAIL 标记时，结论最高只能是 REVIEW。</p>
 </section>
 
 <figure class="narrow">
@@ -485,13 +488,13 @@ footer { margin-top: 4rem; padding-top: 1.2rem; border-top: 1px solid var(--rule
     </tbody>
   </table>
   </div>
-  <figcaption><span class="fig-no">表 2</span><code>score_verification</code> 的扣分规则与证据门槛。门槛修复了 v0.3"不交任何报告也得 100 分 PASS"的问题。</figcaption>
+  <figcaption><span class="fig-no">表 3</span><code>score_verification</code> 的扣分规则与证据门槛。门槛保证"什么都没测"不会被算成"全部通过"。</figcaption>
 </figure>
 
 <section class="col">
   <h3><span class="n">4.6</span>宿主侧 skill 与单一来源</h3>
-  <p>删除服务端 prompt 之后，原来 prompt 中有价值的 FPGA 知识（15 条 RTL 规则、testbench 规范、时序修复的优先顺序）被改写为宿主侧的 skill。每个 skill 是一份 Markdown，告诉宿主一项任务该怎么做、用哪些工具证明结果。</p>
-  <p>所有 skill 都由各服务的 <code>skill.yaml</code> 声明（图 3）。一个 skill 可以引用其他服务的工具，例如 <code>spec2rtl</code> 同时用到 <code>eda-bridge-mcp</code> 的 <code>check_rtl</code> 和 <code>fpga-project-mcp</code> 的命名规范工具。生成器只读 YAML，在刚克隆、什么都没安装的环境里也能运行。两类测试保证声明是真的：每个服务的 parity 测试对照自己的 <code>list_tools()</code>，<code>test_fleet_refs</code> 启动被引用的服务，逐个核对跨服务引用。</p>
+  <p>工具只返回事实，那么"怎么写一个合格的 RTL 模块""testbench 要覆盖哪些场景""时序违例先用哪种修法"这类工作流知识放在哪里？我们把它们写成宿主侧的 skill。每个 skill 是一份 Markdown，告诉宿主一项任务该怎么做、用哪些工具证明结果，例如 15 条 RTL 编码规则、testbench 规范、时序修复的优先顺序。</p>
+  <p>所有 skill 都由各服务的 <code>skill.yaml</code> 声明（图 3）。一个 skill 可以引用其他服务的工具，例如 <code>spec2rtl</code> 同时用到 <code>eda-bridge-mcp</code> 的 <code>check_rtl</code> 和 <code>fpga-project-mcp</code> 的命名规范工具。生成器只读 YAML，在刚克隆、什么都没安装的环境里也能运行。两类测试保证声明属实：每个服务的 parity 测试对照自己的 <code>list_tools()</code>；<code>test_fleet_refs</code> 启动被引用的服务，逐个核对跨服务引用。</p>
 </section>
 
 <figure>
@@ -557,44 +560,47 @@ footer { margin-top: 4rem; padding-top: 1.2rem; border-top: 1px solid var(--rule
 <section class="col" id="s5">
   <h2><span class="n">5</span>实现</h2>
   <h3><span class="n">5.1</span>代码规模</h3>
-  <p>图 4 是重构前后各包的源码行数（不含测试）。删除的部分集中在 LLM 相关代码：<code>llm-client</code> 的 1,126 行，<code>fpga-project-mcp</code> 中 spec2rtl、code_review、timing_fix 三个 skill 约 880 行，以及 Rust 端的 HTTP 客户端。<code>eda-bridge-mcp</code> 变大是因为吸收了三个服务和新的检查器。去掉 <code>reqwest</code> 后，Rust 依赖从 195 个 crate 降到 97 个。测试代码从约 1,460 行增加到约 1,670 行，新增的测试多数会实际运行工具链。</p>
+  <p>系统由 Python 和 Rust 实现，共约 8,100 行源码、1,690 行测试和 180 行 skill 正文（图 4）。<code>eda-bridge-mcp</code> 和 <code>waveform-mcp-rs</code> 最大：前者封装了 6 种外部工具的调用和输出解析，后者用 Rust 实现 VCD/FST 解析和 5 个异常检测器，波形文件大时性能更重要。Rust 服务只依赖 97 个 crate，不包含任何 HTTP 客户端。</p>
 </section>
 
 <figure>
   <div class="fig-body">
-    <div class="legend" aria-hidden="true"><span><i style="background:var(--s1)"></i>v0.3（9ee53f1）</span><span><i style="background:var(--s2)"></i>v0.4（bb8e5bb）</span></div>
-    <svg id="loc" viewBox="0 0 900 360" role="img" aria-label="各包源码行数，v0.3 对比 v0.4。llm-client 1126 行删除为 0；fpga-project 1424 降到 545；eda-bridge 746 增到 2798（吸收 yosys 654、quartus 787、verify 931）；waveform-rs 2811 降到 2425；instrument 1740 降到 1521。"></svg>
+    <div class="legend" aria-hidden="true"><span><i style="background:var(--s1)"></i>源码</span><span><i style="background:var(--s2)"></i>测试</span><span><i style="background:var(--s3)"></i>skill 正文</span></div>
+    <svg id="loc" viewBox="0 0 900 300" role="img" aria-label="各组件代码规模（行）。eda-bridge：源码 2802、测试 736、skill 145；waveform-rs：2425、98、22；instrument：1521、294、16；fpga-project：545、360、0；platform：387、107、0；datasheet：295、98、0；mcp-testkit：147、0、0。"></svg>
   </div>
-  <figcaption><span class="fig-no">图 4</span>各包源码行数（<code>src/</code> 下的 .py 与 .rs）。合计从 11,036 行降到 8,118 行（−26%）。被合并的三个服务（yosys、quartus、verify）在 v0.4 中各剩一个 20 行的弃用墓碑包，图中按 0 绘制，合计计入。</figcaption>
+  <figcaption><span class="fig-no">图 4</span>各组件的代码规模（行）。源码为 <code>src/</code> 下的 .py 与 .rs；skill 正文是宿主侧工作流的 Markdown。合计源码 8,122 行，测试 1,693 行，skill 正文 183 行。</figcaption>
   <details class="data"><summary>查看数据表</summary>
     <div class="tbl"><table>
-      <thead><tr><th>包</th><th class="num">v0.3 源码</th><th class="num">v0.4 源码</th><th class="num">v0.3 测试</th><th class="num">v0.4 测试</th></tr></thead>
+      <thead><tr><th>组件</th><th>语言</th><th class="num">源码</th><th class="num">测试</th><th class="num">skill 正文</th></tr></thead>
       <tbody id="loc-rows"></tbody>
     </table></div>
   </details>
 </figure>
 
+
 <section class="col">
-  <h3><span class="n">5.2</span>结构检查器</h3>
-  <p><code>check_rtl</code> 用 <code>asyncio.gather</code> 并行启动两个子进程，所有进程调用都经过共享库 <code>vibe4fpga_platform.run()</code>。这个函数强制子进程使用 UTF-8，处理 Windows 的长路径前缀，超时时抛出 <code>ProcessTimeoutError</code>。Verilator 的警告码被映射为类别，例如 <code>LATCH</code> 和 <code>CASEINCOMPLETE</code> 映射为 <code>latch</code>，<code>MULTIDRIVEN</code> 映射为 <code>multi_driver</code>，<code>UNOPTFLAT</code> 映射为 <code>comb_loop</code>。Yosys 的输出按消息文本归类。</p>
-  <p>实现时我们处理了两类噪声。Yosys 的 <code>check -assert</code> 会在结尾输出一行汇总错误，它不是独立发现，需要过滤掉；Verilator 的 <code>DECLFILENAME</code> 只在文件名与模块名不同时报警，与设计无关。不过滤的话，一个干净的设计也会带着 1 条警告和 1 条"语法错误"返回。</p>
+  <h3><span class="n">5.2</span>共享平台库</h3>
+  <p>所有子进程调用都经过共享库 <code>vibe4fpga_platform.run()</code>。它强制子进程使用 UTF-8，避免中文 Windows 控制台的 GBK 乱码；Windows 上路径超过 240 字符时自动加 <code>\\?\</code> 前缀；超时抛出 <code>ProcessTimeoutError</code>。工具发现通过 <code>find_tool</code>，它遵循 Windows 的 <code>PATHEXT</code>，也接受 <code>VIVADO_ROOT</code>、<code>QUARTUS_SH</code> 等厂商环境变量。临时文件一律用 <code>scratch_file</code>，CI 中有一项检查禁止出现硬编码的 <code>/tmp</code>。</p>
 
-  <h3><span class="n">5.3</span>项目扫描</h3>
-  <p>扫描器改用 pyslang 12.1 的语法树。每个文件单独解析，不做 elaboration。它能正确处理 generate 块中的实例化、参数化实例、<code>`ifdef</code>/<code>`define</code>、SV interface 与 package，以及同一文件中的多个模块。有语法错误的文件进入 <code>parse_errors</code> 列表，缺失 include 这类预处理问题记为 <code>warnings</code>，文件照常扫描。模块信息新增了 <code>ports</code> 字段。</p>
+  <h3><span class="n">5.3</span>结构检查器</h3>
+  <p><code>check_rtl</code> 用 <code>asyncio.gather</code> 并行启动两个子进程。Verilator 的警告码被映射为类别，例如 <code>LATCH</code> 和 <code>CASEINCOMPLETE</code> 映射为 <code>latch</code>，<code>MULTIDRIVEN</code> 映射为 <code>multi_driver</code>，<code>UNOPTFLAT</code> 映射为 <code>comb_loop</code>；Yosys 的输出按消息文本归类。两个工具都在临时目录中运行，输入路径因此一律转为绝对路径。</p>
+  <p>检查器需要处理两类噪声，否则干净的设计也会带着发现返回。Yosys 的 <code>check -assert</code> 会在结尾输出一行汇总错误，它不是独立的发现，需要过滤掉；Verilator 的 <code>DECLFILENAME</code> 只在文件名与模块名不同时报警，和设计本身无关。</p>
 
-  <h3><span class="n">5.4</span>波形异常检测</h3>
-  <p>Rust 服务中的 <code>debug_waveform</code> 原来先运行 5 个检测器（毛刺、X/Z、CDC、AXI 握手、握手停滞），再把结果发给 Anthropic API 解释根因。v0.4 保留检测器，删除 API 调用，改名为 <code>detect_anomalies</code>。它额外返回推断出的时钟周期，以及按 <code>token_budget</code> 截断的事件叙述，宿主可以直接用这些上下文自己推理。</p>
+  <h3><span class="n">5.4</span>项目扫描</h3>
+  <p>扫描器基于 pyslang 12.1 的语法树，每个文件单独解析，不做 elaboration。它能正确处理 generate 块中的实例化、参数化实例、<code>`ifdef</code>/<code>`define</code>、SV interface 与 package，以及同一文件中的多个模块，并为每个模块给出端口列表。有语法错误的文件进入 <code>parse_errors</code>；缺失 include 这类预处理问题记为 <code>warnings</code>，文件照常扫描。用语法树而不用正则表达式，是因为 Verilog 的宏、参数块和嵌套括号会让正则在真实工程上不断出错。</p>
 
-  <h3><span class="n">5.5</span>测试分层与 CI</h3>
-  <p>测试分四层：握手冒烟、纯逻辑单元、外部工具条件测试，以及工具链端到端测试。第四层是新加的。CI 在 Ubuntu 上用 apt 安装 iverilog、verilator、yosys，构建 Rust 二进制，然后运行 <code>make test-e2e</code>，让每个示例完整走一遍"检查 → 仿真 → 综合"，并核对所有跨服务 skill 引用。已知会失败的示例可以登记为 <code>xfail(strict=True)</code>，修好后测试会主动报出来。v0.4 发布时这个列表为空。</p>
+  <h3><span class="n">5.5</span>波形异常检测</h3>
+  <p><code>detect_anomalies</code> 在压缩后的信号事件上运行 5 个检测器：毛刺（短于半个时钟周期）、复位后仍存在的 X/Z、未同步的跨时钟域翻转、AXI valid/ready 协议违例、握手停滞。它同时返回推断出的时钟周期，以及按 <code>token_budget</code> 截断的事件叙述，宿主可以直接用这些上下文分析根因。检测器之外的问题，例如数据值错误，需要宿主对照期望行为自己判断。</p>
+
+  <h3><span class="n">5.6</span>测试分层与 CI</h3>
+  <p>测试分四层：握手冒烟、纯逻辑单元、外部工具条件测试，以及工具链端到端测试。CI 在 macOS 和 Windows 上跑前三层；第四层在 Ubuntu 上用 apt 安装 iverilog、verilator、yosys，构建 Rust 二进制，然后运行 <code>make test-e2e</code>，让每个示例完整走一遍"检查 → 仿真 → 综合"，并核对所有跨服务 skill 引用。已知会失败的示例可以登记为 <code>xfail(strict=True)</code>，修好后测试会主动报出来。目前这个列表为空。</p>
 </section>
-
 <section class="col" id="s6">
   <h2><span class="n">6</span>评估</h2>
-  <p>我们回答三个问题。RQ1：确定性检查能发现哪些缺陷，又会漏掉哪些？RQ2：在真实代码上，"工具说了算"能带来什么？RQ3：闭环的开销是否允许每次修改都跑一遍？所有实验在 macOS（Apple Silicon）上进行，工具版本为 Icarus Verilog 13.0、Verilator 5.054、Yosys 0.70。</p>
+  <p>我们回答三个问题。RQ1：确定性检查能发现哪些缺陷，又会漏掉哪些？RQ2：在一个由 LLM 生成的真实设计上，"工具说了算"能带来什么？RQ3：闭环的开销是否允许每次修改都跑一遍？所有实验在 macOS（Apple Silicon）上进行，工具版本为 Icarus Verilog 13.0、Verilator 5.054、Yosys 0.70。</p>
 
   <h3><span class="n">6.1</span>RQ1：缺陷注入</h3>
-  <p>我们为 9 类常见 RTL 缺陷各写一个最小样例，另加 1 个干净设计作为对照，每个样例只含一处缺陷。前 6 类是结构性缺陷，从代码本身就能判定；后 3 类需要知道设计意图。表 3 是 <code>check_rtl</code> 的结果。</p>
+  <p>我们为 9 类常见 RTL 缺陷各写一个最小样例，另加 1 个干净设计作为对照，每个样例只含一处缺陷。前 6 类是结构性缺陷，从代码本身就能判定；后 3 类需要知道设计意图。表 4 是 <code>check_rtl</code> 的结果。</p>
 </section>
 
 <figure class="narrow">
@@ -615,20 +621,20 @@ footer { margin-top: 4rem; padding-top: 1.2rem; border-top: 1px solid var(--rule
     </tbody>
   </table>
   </div>
-  <figcaption><span class="fig-no">表 3</span>缺陷注入结果。6 类结构性缺陷全部检出，干净设计零误报。两个引擎互补：多驱动只有 Yosys 能发现，位宽和赋值类型只有 Verilator 能发现。3 类判断性缺陷都没有检出。</figcaption>
+  <figcaption><span class="fig-no">表 4</span>缺陷注入结果。6 类结构性缺陷全部检出，干净设计零误报。两个引擎互补：多驱动只有 Yosys 能发现，位宽和赋值类型只有 Verilator 能发现。3 类判断性缺陷都没有检出。</figcaption>
 </figure>
 
 <section class="col">
-  <p>未检出的三类是预期内的，它们正是 §4.1 划给宿主的部分。<code>code_review</code> skill 要求宿主在报告工具结果之后，再逐项审查这三类问题，并明确标注为"判断"。最后一类按电平启动的缺陷值得单独说明：§6.2 的真实案例中出现了同一个缺陷，最终是仿真发现了它。</p>
+  <p>未检出的三类在预期之内，它们正是 §4.1 划给宿主的部分。<code>code_review</code> skill 要求宿主报告完工具结果后，逐项审查这三类问题，并明确标注为"判断"。最后一类按电平启动的缺陷值得单独说明：§6.2 的真实案例中出现了同一个缺陷，最终是仿真发现了它。</p>
 
   <h3><span class="n">6.2</span>RQ2：UART 案例</h3>
-  <p><code>examples/demo_uart_rx</code> 是一个 115200 波特、50 MHz 时钟、8-N-1 格式的 UART 接收器，由 <code>uart_baud_gen</code> 和 <code>uart_rx</code> 两个模块组成。它的 RTL 和 testbench 都由 v0.3 管线生成，旧 LLM 评审没有报告错误级问题，当时机器上也没有安装仿真器。v0.4 把它接入端到端测试后，结果如下：</p>
+  <p><code>examples/demo_uart_rx</code> 是一个 115200 波特、50 MHz 时钟、8-N-1 格式的 UART 接收器，由 <code>uart_baud_gen</code> 和 <code>uart_rx</code> 两个模块组成。它的 RTL 和 testbench 都由 LLM 生成，并由模型做过代码审查，审查没有报告错误级问题。我们把它直接放进闭环，不做任何预先修改，结果如下：</p>
   <ul>
     <li><code>check_rtl</code>：0 个错误，3 个警告（两处常量位宽截断，一处同时检查两个文件导致的 <code>MULTITOP</code>）。</li>
     <li>综合：成功。</li>
-    <li>仿真：testbench 先是无法在 Icarus 上编译（用了 covergroup 和过程块中的 <code>$past</code>）。修好兼容性后，<code>uart_baud_gen</code> 有 1 项检查失败，<code>uart_rx</code> 的 6 个用例<strong>全部失败</strong>。</li>
+    <li>仿真：testbench 先是无法在 Icarus 上编译，因为用了 covergroup 和过程块中的 <code>$past</code>。改成 Icarus 兼容的写法后，<code>uart_baud_gen</code> 有 1 项检查失败，<code>uart_rx</code> 的 6 个用例<strong>全部失败</strong>。</li>
   </ul>
-  <p>排查一共找到 4 个缺陷（表 4）。三个在 testbench 中，一个在 RTL 中。</p>
+  <p>排查一共找到 4 个缺陷（表 5），三个在 testbench 中，一个在 RTL 中。</p>
 </section>
 
 <figure class="narrow">
@@ -636,14 +642,14 @@ footer { margin-top: 4rem; padding-top: 1.2rem; border-top: 1px solid var(--rule
   <table>
     <thead><tr><th>位置</th><th>缺陷</th><th>症状</th><th>发现方式</th></tr></thead>
     <tbody>
-      <tr><td><code>uart_rx_tb.sv</code></td><td>一个比特只保持 16 个时钟。DUT 每 16 个 tick 采样一次，tick 每 16 个时钟一次，一个比特应为 256 个时钟</td><td>所有干净帧收不到 <code>rx_valid</code></td><td>阅读 spec 与 testbench 时序</td></tr>
-      <tr><td><code>uart_rx_tb.sv</code></td><td>发送完整个帧才开始监听，单周期的 <code>rx_valid</code> 在停止位中点已经出现过</td><td>修正比特时长后仍收不到</td><td>阅读时序</td></tr>
+      <tr><td><code>uart_rx_tb.sv</code></td><td>一个比特只保持 16 个时钟。DUT 每 16 个 tick 采样一次，tick 每 16 个时钟一次，一个比特应为 256 个时钟</td><td>所有干净帧收不到 <code>rx_valid</code></td><td>对照 spec 与 testbench 时序</td></tr>
+      <tr><td><code>uart_rx_tb.sv</code></td><td>发送完整个帧才开始监听，单周期的 <code>rx_valid</code> 在停止位中点已经出现过</td><td>修正比特时长后仍收不到</td><td>对照时序</td></tr>
       <tr><td><code>uart_rx.v</code></td><td>IDLE 状态在线路为低时就启动，spec 要求的是下降沿</td><td>帧错误之后的第一帧收错：0xA5 读成 0x4A</td><td><code>extract_signal_events</code>：同一周期内 STOP → IDLE → START</td></tr>
       <tr><td><code>uart_baud_gen_tb.sv</code></td><td>复位后第一个 tick 期望在 DIV−1 个周期出现，实际为 DIV（与之后每个周期一致，符合 spec）</td><td><code>reset_recovery</code>：27 对 26</td><td>对照 spec 推导</td></tr>
     </tbody>
   </table>
   </div>
-  <figcaption><span class="fig-no">表 4</span>UART 示例中找到的 4 个缺陷。修复后两个 testbench 都通过，<code>score_verification</code> 为 100 分和 94 分（扣除 3 条 lint 警告），结论均为 PASS。</figcaption>
+  <figcaption><span class="fig-no">表 5</span>UART 示例中找到的 4 个缺陷。修复后两个 testbench 都通过，<code>score_verification</code> 为 100 分和 94 分（扣除 3 条 lint 警告），结论均为 PASS。</figcaption>
 </figure>
 
 <section class="col">
@@ -652,7 +658,7 @@ footer { margin-top: 4rem; padding-top: 1.2rem; border-top: 1px solid var(--rule
 
 <figure>
   <div class="fig-body">
-  <svg viewBox="0 0 960 330" role="img" aria-label="时序图：帧错误之后 rx 保持为低。电平检测的实现在 IDLE 后立即进入 START，产生一个不存在的帧；边沿检测的实现停在 IDLE，直到下一次下降沿。">
+  <svg viewBox="0 0 960 330" role="img" aria-label="时序图：帧错误之后 rx 保持为低。按电平启动的实现在 IDLE 后立即进入 START，产生一个不存在的帧；按边沿启动的实现停在 IDLE，直到下一次下降沿。">
     <defs>
       <marker id="w1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="sv-s2"/></marker>
     </defs>
@@ -666,8 +672,8 @@ footer { margin-top: 4rem; padding-top: 1.2rem; border-top: 1px solid var(--rule
     <g font-size="12" class="sv-ink2 t-mono" text-anchor="end">
       <text x="150" y="62">rx</text>
       <text x="150" y="130">frame_error</text>
-      <text x="150" y="200">state（v0.3）</text>
-      <text x="150" y="270">state（v0.4）</text>
+      <text x="150" y="200">state（电平触发）</text>
+      <text x="150" y="270">state（边沿触发）</text>
     </g>
     <!-- rx: stop bit low (bad), stays low, then real next frame start -->
     <path d="M 170 44 L 260 44 L 260 70 L 640 70 L 640 44 L 700 44 L 700 70 L 930 70" class="sv-wave"/>
@@ -677,7 +683,7 @@ footer { margin-top: 4rem; padding-top: 1.2rem; border-top: 1px solid var(--rule
     <text x="815" y="88" text-anchor="middle" font-size="10.5" class="sv-muted">下一帧真实起始位</text>
     <!-- frame_error pulse -->
     <path d="M 170 138 L 380 138 L 380 114 L 400 114 L 400 138 L 930 138" class="sv-wave"/>
-    <!-- v0.3 state bus -->
+    
     <g font-size="11" class="t-mono">
       <path d="M 170 188 L 376 188 L 380 200 L 376 212 L 170 212 Z" class="sv-bus"/>
       <text x="270" y="204" text-anchor="middle" class="sv-ink">STOP</text>
@@ -685,7 +691,7 @@ footer { margin-top: 4rem; padding-top: 1.2rem; border-top: 1px solid var(--rule
       <text x="392" y="226" text-anchor="middle" font-size="9.5" class="sv-muted">IDLE</text>
       <path d="M 408 188 L 930 188 L 930 212 L 408 212 L 404 200 Z" class="sv-bus-bad"/>
       <text x="560" y="204" text-anchor="middle" class="sv-s2">START → D0 … 不存在的帧</text>
-      <!-- v0.4 state bus -->
+      
       <path d="M 170 258 L 376 258 L 380 270 L 376 282 L 170 282 Z" class="sv-bus"/>
       <text x="270" y="274" text-anchor="middle" class="sv-ink">STOP</text>
       <path d="M 384 258 L 700 258 L 704 270 L 700 282 L 384 282 L 380 270 Z" class="sv-bus-good"/>
@@ -700,16 +706,16 @@ footer { margin-top: 4rem; padding-top: 1.2rem; border-top: 1px solid var(--rule
     <text x="706" y="250" font-size="10.5" class="sv-ink2">1→0 边沿</text>
   </svg>
   </div>
-  <figcaption><span class="fig-no">图 5</span>帧错误之后的时序示意（时间轴未按比例）。v0.3 的实现以 <code>rx==0</code> 为启动条件，在 IDLE 停留一个周期后就进入 START，开始接收一个不存在的帧（橙色）。v0.4 增加一个寄存器 <code>rx_in_prev</code>，只在 1→0 边沿启动，于是停在 IDLE，直到下一帧的真实起始位。修复后 iCE40 资源从 41 LUT / 36 FF 变为 50 LUT / 37 FF。</figcaption>
+  <figcaption><span class="fig-no">图 5</span>帧错误之后的时序示意（时间轴未按比例）。按电平启动的实现以 <code>rx==0</code> 为启动条件，在 IDLE 停留一个周期就进入 START，开始接收一个不存在的帧（橙色）。修复后的实现增加一个寄存器 <code>rx_in_prev</code>，只在 1→0 边沿启动，于是停在 IDLE，直到下一帧的真实起始位。边沿检测使 iCE40 资源从 41 LUT / 36 FF 变为 50 LUT / 37 FF。</figcaption>
 </figure>
 
 <section class="col">
   <div class="callout">
-    <p>这个缺陷能通过 <code>check_rtl</code>，因为代码结构没有问题。它能通过 v0.3 的 LLM 评审，因为孤立地读代码，"线路为低则启动"看上去合理。只有把它放在帧错误这样的场景里运行，才会暴露出来。工具不能取代判断，但在评判结果这件事上，它能做模型做不到的事。</p>
+    <p>这个缺陷能通过 <code>check_rtl</code>，因为代码结构没有问题。它也能通过模型的代码审查，因为孤立地读代码，"线路为低则启动"看上去合理。只有放在帧错误这样的场景里运行，它才会暴露。工具不能取代判断，但在评判结果这件事上，它能做到模型做不到的事。</p>
   </div>
 
   <h3><span class="n">6.3</span>RQ3：开销</h3>
-  <p>图 6 是三个示例上各步骤的耗时（5 次运行取中位数）。结构检查约 40 ms，与设计规模基本无关，主要是两个进程的启动时间。仿真随仿真时长增长，<code>uart_rx</code> 要模拟多个完整的 UART 帧，所以最长。iCE40 综合约 0.4 秒，是闭环里最慢的一步。一轮完整闭环不到 0.6 秒，比宿主模型生成一段代码所需的时间短一个数量级，所以每次修改都可以完整跑一遍。</p>
+  <p>图 6 是三个示例上各步骤的耗时（5 次运行取中位数）。结构检查约 40 ms，与设计规模基本无关，主要是两个进程的启动时间。仿真时间随仿真时长增长，<code>uart_rx</code> 要模拟多个完整的 UART 帧，所以最长。iCE40 综合约 0.4 秒，是闭环里最慢的一步。一轮完整闭环不到 0.6 秒，比宿主模型生成一段代码所需的时间短一个数量级，每次修改都可以完整跑一遍。</p>
 </section>
 
 <figure>
@@ -728,17 +734,16 @@ footer { margin-top: 4rem; padding-top: 1.2rem; border-top: 1px solid var(--rule
 
 <section class="col" id="s7">
   <h2><span class="n">7</span>讨论与局限</h2>
-  <p><strong>判断类缺陷仍然依赖模型。</strong>表 3 的三类判断性缺陷都没有被工具发现。v0.4 的做法是把它们写进 skill，要求宿主逐项审查并标注为判断，但这只是流程约束，审查质量取决于宿主模型。CDC 是最危险的一类，未来可以接入专门的 CDC 检查工具，或者基于 pyslang 做时钟域分析。</p>
-  <p><strong>仿真只能证明测试过的场景。</strong>UART 案例中，仿真之所以能发现 RTL 缺陷，是因为 testbench 恰好在帧错误之后紧接着发了下一帧。没有这个用例，缺陷会一直存在。Icarus 不支持 covergroup，v0.4 目前也无法度量覆盖率。形式验证（SymbiYosys）只有准备 SMT2 的工具，还没有接入闭环。</p>
-  <p><strong>testbench 本身也会错。</strong>案例中 4 个缺陷有 3 个在 testbench 里。工具只能告诉你"仿真没通过"，不能告诉你错的是哪一边。在本文的排查中，起决定作用的是把 spec、testbench 时序和波形三者对照起来，这一步仍然要靠人或宿主模型完成。</p>
-  <p><strong>评估规模有限。</strong>缺陷注入只有每类一个最小样例，真实案例只有一个 UART，性能测量只覆盖三个小设计。它们足以说明机制和边界，但不能当作检出率的统计结论。厂商流程（Vivado、Quartus）只在安装了对应工具时才测试，CI 中没有覆盖。</p>
-  <p><strong>迁移成本。</strong>删除 5 个 LLM 工具、改变另外 2 个工具的输出是破坏性变更。三个被合并的包名会发布一个 0.4.0 墓碑版本，运行时只打印迁移步骤。依赖旧工具的用户需要改为使用宿主侧 skill。</p>
+  <p><strong>判断类缺陷仍然依赖模型。</strong>表 4 中的三类判断性缺陷都没有被工具发现。系统把它们写进 skill，要求宿主逐项审查并标注为判断，但这只是流程约束，审查质量取决于宿主模型。CDC 是其中最危险的一类，未来可以接入专门的 CDC 检查工具，或者基于 pyslang 做时钟域分析。</p>
+  <p><strong>仿真只能证明测试过的场景。</strong>在 UART 案例中，仿真能发现 RTL 缺陷，是因为 testbench 恰好在帧错误之后紧接着发了下一帧。没有这个用例，缺陷会一直存在。Icarus 不支持 covergroup，系统目前也无法度量覆盖率。形式验证（SymbiYosys）只提供了准备 SMT2 的工具，还没有接入闭环。</p>
+  <p><strong>testbench 本身也会错。</strong>案例中 4 个缺陷有 3 个在 testbench 里。工具只能告诉你"仿真没通过"，不能告诉你错的是哪一边。本文的排查中，起决定作用的是把 spec、testbench 时序和波形三者对照起来，这一步仍然要靠人或宿主模型完成。</p>
+  <p><strong>评估规模有限。</strong>缺陷注入每类只有一个最小样例，真实案例只有一个 UART，性能测量只覆盖三个小设计。它们足以说明机制和边界，但不能作为检出率的统计结论。厂商流程（Vivado、Quartus）只在安装了对应工具时才测试，CI 中没有覆盖。</p>
 </section>
 
 <section class="col" id="s8">
   <h2><span class="n">8</span>结论</h2>
-  <p>vibe4fpga v0.4 把评判权从模型手里拿回来，交给真实的 EDA 程序。服务从 8 个减到 5 个，调用 LLM 的工具从 7 个减到 0 个，源码减少 26%，用户不再需要 API key。新的闭环在每次修改后用不到 0.6 秒跑完检查、仿真和综合。在一个由旧管线生成并"通过自检"的 UART 设计上，第一次真正的仿真就暴露了 4 个缺陷，其中一个是结构检查和代码评审都发现不了的 spec 违反。</p>
-  <p>这次重构给出的经验很直接：让模型写代码，让工具判卷。工具无法回答的问题要明确交给模型，并且标注为判断，不要伪装成事实。</p>
+  <p>vibe4fpga 把评判权交给真实的 EDA 程序，而不是模型。系统由 5 个服务、50 个确定性工具组成，服务内部不调用 LLM，用户不需要额外的 API key。它的闭环在每次修改后用不到 0.6 秒跑完检查、仿真和综合。在一个由 LLM 生成并经过模型审查的 UART 设计上，第一次仿真就暴露了 4 个缺陷，其中一个是结构检查和代码审查都发现不了的 spec 违反。</p>
+  <p>这套设计背后的原则可以概括为一句话：让模型写代码，让工具判卷。工具回答不了的问题，明确交给模型，并标注为判断，不把它包装成事实。</p>
 </section>
 
 <section class="col" id="refs">
@@ -765,14 +770,13 @@ footer { margin-top: 4rem; padding-top: 1.2rem; border-top: 1px solid var(--rule
 make test             # 各包单元测试 + cargo test
 make test-e2e         # 示例闭环 + 跨服务引用核对
 make gen-skills-check # 生成文件无漂移</code></pre>
-  <p>单独复现 UART 仿真：</p>
+  <p>单独运行 UART 仿真：</p>
 <pre><code>cd examples/demo_uart_rx
 iverilog -g2012 -o /tmp/rx.vvp rtl/uart_rx.v rtl/uart_baud_gen.v tb/uart_rx_tb.sv
 vvp /tmp/rx.vvp       # 期望末行：ALL TESTS PASSED</code></pre>
-  <p>本文的数字对应提交 <code>bb8e5bb</code>（重构）、<code>c5af74c</code>（检查器去噪）和 <code>6993afe</code>（资源数更新），位于分支 <code>refactor/deterministic-mcp</code>。</p>
 </section>
 
-<footer class="col">vibe4fpga 技术报告 · v0.4.0 · 图表数据均来自仓库实测</footer>
+<footer class="col">vibe4fpga 设计文档 · 图表数据均来自仓库实测</footer>
 
 <div id="tip" hidden></div>
 
@@ -813,52 +817,51 @@ vvp /tmp/rx.vvp       # 期望末行：ALL TESTS PASSED</code></pre>
     return `M${x},${y + h} L${x},${y + r} Q${x},${y} ${x + r},${y} L${x + w - r},${y} Q${x + w},${y} ${x + w},${y + r} L${x + w},${y + h} Z`;
   };
 
-  /* ---- Figure 4: grouped bars, LOC per package ---- */
+  /* ---- Figure 4: stacked horizontal bars, current code size ---- */
   const LOC = [
-    { pkg: "llm-client", a: 1126, b: 0, ta: 80, tb: 0, note: "已删除" },
-    { pkg: "fpga-project", a: 1424, b: 545, ta: 293, tb: 360 },
-    { pkg: "eda-bridge", a: 746, b: 2798, ta: 196, tb: 708, note: "吸收 yosys/quartus/verify" },
-    { pkg: "yosys", a: 654, b: 0, ta: 127, tb: 0, note: "并入 eda-bridge" },
-    { pkg: "quartus", a: 787, b: 0, ta: 151, tb: 0, note: "并入 eda-bridge" },
-    { pkg: "verify", a: 931, b: 0, ta: 143, tb: 0, note: "并入 eda-bridge" },
-    { pkg: "waveform-rs", a: 2811, b: 2425, ta: 93, tb: 98 },
-    { pkg: "instrument", a: 1740, b: 1521, ta: 288, tb: 294 },
-    { pkg: "datasheet", a: 283, b: 295, ta: 92, tb: 98 },
-    { pkg: "platform", a: 387, b: 387, ta: 0, tb: 107 },
-    { pkg: "mcp-testkit", a: 147, b: 147, ta: 0, tb: 0 },
+    { pkg: "eda-bridge-mcp", lang: "Python", src: 2802, tst: 736, md: 145 },
+    { pkg: "waveform-mcp-rs", lang: "Rust", src: 2425, tst: 98, md: 22 },
+    { pkg: "instrument-mcp", lang: "Python", src: 1521, tst: 294, md: 16 },
+    { pkg: "fpga-project-mcp", lang: "Python", src: 545, tst: 360, md: 0 },
+    { pkg: "platform", lang: "Python", src: 387, tst: 107, md: 0 },
+    { pkg: "datasheet-mcp", lang: "Python", src: 295, tst: 98, md: 0 },
+    { pkg: "mcp-testkit", lang: "Python", src: 147, tst: 0, md: 0 },
   ];
   {
     const svg = document.getElementById("loc");
-    const W = 900, H = 360, L = 56, R = 12, T = 18, B = 78;
-    const max = 3000, pw = W - L - R, ph = H - T - B;
-    const y = v => T + ph - (v / max) * ph;
+    const W = 900, H = 300, L = 150, R = 70, T = 8, B = 36;
+    const max = 4000, pw = W - L - R;
+    const x = v => L + (v / max) * pw;
+    const rowH = (H - T - B) / LOC.length, bh = Math.min(22, rowH - 10);
     for (let v = 0; v <= max; v += 500) {
-      el("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), class: v === 0 ? "sv-axis" : "sv-grid", "stroke-width": 1 }, svg);
-      el("text", { x: L - 8, y: y(v) + 4, "text-anchor": "end", "font-size": 11, class: "sv-muted t-mono" }, svg, v.toLocaleString("en-US"));
+      el("line", { x1: x(v), x2: x(v), y1: T, y2: H - B, class: v === 0 ? "sv-axis" : "sv-grid", "stroke-width": 1 }, svg);
+      el("text", { x: x(v), y: H - B + 18, "text-anchor": "middle", "font-size": 11, class: "sv-muted t-mono" }, svg, v.toLocaleString("en-US"));
     }
-    el("text", { x: 14, y: T + ph / 2, "font-size": 11, class: "sv-muted", transform: `rotate(-90 14 ${T + ph / 2})`, "text-anchor": "middle" }, svg, "源码行数");
-    const gw = pw / LOC.length, bw = Math.min(22, (gw - 14) / 2);
+    const segs = [["src", "sv-s1", "源码"], ["tst", "sv-s2", "测试"], ["md", "sv-s3", "skill 正文"]];
     LOC.forEach((d, i) => {
-      const cx = L + gw * i + gw / 2;
-      const xa = cx - bw - 1, xb = cx + 1;
-      if (d.a > 0) {
-        const p = el("path", { d: barPath(xa, y(d.a), bw, y(0) - y(d.a), 4), class: "sv-s1" }, svg);
-        bindTip(p, `<b>${d.pkg}</b><br>v0.3：${d.a.toLocaleString("en-US")} 行`);
-      }
-      if (d.b > 0) {
-        const p = el("path", { d: barPath(xb, y(d.b), bw, y(0) - y(d.b), 4), class: "sv-s2" }, svg);
-        bindTip(p, `<b>${d.pkg}</b><br>v0.4：${d.b.toLocaleString("en-US")} 行${d.note ? "<br>" + d.note : ""}`);
-      } else {
-        el("text", { x: xb + bw / 2, y: y(0) - 5, "text-anchor": "middle", "font-size": 10, class: "sv-muted" }, svg, "0");
-      }
-      const lbl = el("text", { x: cx, y: H - B + 16, "text-anchor": "end", "font-size": 11, class: "sv-ink2 t-mono", transform: `rotate(-35 ${cx} ${H - B + 16})` }, svg, d.pkg);
+      const yc = T + rowH * i + rowH / 2, y0 = yc - bh / 2;
+      el("text", { x: L - 10, y: yc + 4, "text-anchor": "end", "font-size": 11.5, class: "sv-ink t-mono" }, svg, d.pkg);
+      const present = segs.filter(([k]) => d[k] > 0);
+      let acc = 0;
+      present.forEach(([k, cls, name], j) => {
+        const v = d[k], x0 = x(acc), w = x(acc + v) - x0, last = j === present.length - 1;
+        const ww = last ? w : Math.max(0, w - 2);
+        let path;
+        if (last) {
+          const rr = Math.min(4, ww / 2);
+          path = `M${x0},${y0} L${x0 + ww - rr},${y0} Q${x0 + ww},${y0} ${x0 + ww},${y0 + rr} L${x0 + ww},${y0 + bh - rr} Q${x0 + ww},${y0 + bh} ${x0 + ww - rr},${y0 + bh} L${x0},${y0 + bh} Z`;
+        } else {
+          path = `M${x0},${y0} L${x0 + ww},${y0} L${x0 + ww},${y0 + bh} L${x0},${y0 + bh} Z`;
+        }
+        const p = el("path", { d: path, class: cls }, svg);
+        bindTip(p, `<b>${d.pkg}</b><br>${name}：${v.toLocaleString("en-US")} 行`);
+        acc += v;
+      });
+      el("text", { x: x(acc) + 8, y: yc + 4, "font-size": 11.5, class: "sv-ink2 t-mono" }, svg, acc.toLocaleString("en-US"));
     });
-    // direct label on the largest change
-    const iE = 2, cxE = L + gw * iE + gw / 2;
-    el("text", { x: cxE + bw + 6, y: y(2798) + 4, "font-size": 11, class: "sv-ink2" }, svg, "2,798");
-    const rows = document.getElementById("loc-rows");
-    rows.innerHTML = LOC.map(d => `<tr><td><code>${d.pkg}</code>${d.note ? ` <span class="no">（${d.note}）</span>` : ""}</td><td class="num">${d.a.toLocaleString("en-US")}</td><td class="num">${d.b.toLocaleString("en-US")}</td><td class="num">${d.ta}</td><td class="num">${d.tb}</td></tr>`).join("")
-      + `<tr><td><strong>合计</strong></td><td class="num"><strong>11,036</strong></td><td class="num"><strong>8,118</strong></td><td class="num"><strong>1,463</strong></td><td class="num"><strong>1,665</strong></td></tr>`;
+    document.getElementById("loc-rows").innerHTML = LOC.map(d =>
+      `<tr><td><code>${d.pkg}</code></td><td>${d.lang}</td><td class="num">${d.src.toLocaleString("en-US")}</td><td class="num">${d.tst}</td><td class="num">${d.md}</td></tr>`).join("")
+      + `<tr><td><strong>合计</strong></td><td></td><td class="num"><strong>8,122</strong></td><td class="num"><strong>1,693</strong></td><td class="num"><strong>183</strong></td></tr>`;
   }
 
   /* ---- Figure 6: horizontal stacked bars, timing ---- */
