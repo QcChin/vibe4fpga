@@ -6,7 +6,7 @@ Phase 6 (timing closure / bring-up) is not complete for this demo.
 
 - **Synthesis runs.** `eda-bridge-mcp.synthesize_generic` and
   `synthesize_ice40` both succeed. iCE40 mapping of `uart_rx` (with
-  `uart_baud_gen`) uses 41 `SB_LUT4` and 36 flip-flops.
+  `uart_baud_gen`) uses 50 `SB_LUT4` and 37 flip-flops (41 and 36 before the v0.4 start-bit fix added edge detection).
 - **P&R and bitstream not run.** These need nextpnr-ice40 and icepack,
   which are not part of the CI toolchain.
 - **Phase 5 passes** (see `../05_verification/plan.md`), so closure is no

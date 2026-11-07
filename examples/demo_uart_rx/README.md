@@ -22,7 +22,7 @@ UART 8-N-1 receiver at 115200 baud on a 50 MHz clock.
 | Step | Tool | `uart_baud_gen` | `uart_rx` |
 | --- | --- | --- | --- |
 | Structural check | `eda-bridge-mcp.check_rtl` | 0 errors, 0 warnings | 0 errors, 3 warnings: 2 × `WIDTHTRUNC` on `MID_START` / `MID_BIT` (uart_rx.v:31-32), 1 × `MULTITOP` (both files linted together) |
-| Synthesis | `synthesize_generic` / `synthesize_ice40` | succeeds | succeeds (iCE40: 41 LUT, 36 FF) |
+| Synthesis | `synthesize_generic` / `synthesize_ice40` | succeeds | succeeds (iCE40: 50 LUT, 37 FF after the start-bit fix; 41 LUT, 36 FF before) |
 | Simulation | `run_simulation` (Icarus) | **pass** (all checks) | **pass** (tests 1-6; 7-8 are observational) |
 
 ## Bugs found by running the tools
