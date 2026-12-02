@@ -19,7 +19,7 @@ classifiers = [
     "Operating System :: Microsoft :: Windows",
 ]
 dependencies = [
-    "mcp>=1.0.0",
+    "mcp>=1.0.0,<2",  # 2.x renamed FastMCP → MCPServer
     "pydantic>=2.6.0",
     "llama-index-core>=0.10.0",
     "llama-index-vector-stores-qdrant>=0.2.0",
