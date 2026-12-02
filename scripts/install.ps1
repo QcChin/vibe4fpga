@@ -47,6 +47,17 @@ $RepoOwner = 'QcChin'
 $RepoName = 'vibe4fpga'
 $GhReleaseBase = "https://github.com/$RepoOwner/$RepoName/releases/download/$VibeVersion"
 
+# GitLab CI (.gitlab-ci.yml) substitutes these; GitHub releases leave the
+# placeholders and fall back to GitHub Release assets + PyPI.
+$DownloadBase = if ($env:VIBE4FPGA_DOWNLOAD_BASE) { $env:VIBE4FPGA_DOWNLOAD_BASE } else { '__VIBE4FPGA_DOWNLOAD_BASE__' }
+if ($DownloadBase.StartsWith('__')) { $DownloadBase = $GhReleaseBase }
+$PyIndex = if ($env:VIBE4FPGA_PY_INDEX) { $env:VIBE4FPGA_PY_INDEX } else { '__VIBE4FPGA_PY_INDEX__' }
+if ($PyIndex.StartsWith('__')) { $PyIndex = '' }
+# Private GitLab project: a token with read_api scope.
+$GitlabToken = $env:VIBE4FPGA_GITLAB_TOKEN
+$DlHeaders = @{}
+if ($GitlabToken) { $DlHeaders['PRIVATE-TOKEN'] = $GitlabToken }
+
 $PyPyPiPackages = @(
     'fpga-project-mcp', 'eda-bridge-mcp', 'instrument-mcp', 'datasheet-mcp'
 )
@@ -93,7 +104,9 @@ function Phase-Platform {
         Ok "Windows x86_64"
     }
     elseif ($arch -eq 'ARM64') {
-        Warn "Windows ARM64 · waveform-mcp-rs has no prebuilt binary yet, will be skipped"
+        $script:RustTarget = 'aarch64-pc-windows-msvc'
+        $script:RustExt = 'zip'
+        Ok "Windows ARM64"
     }
     else {
         Err "unsupported architecture: $arch"
@@ -143,8 +156,16 @@ function Phase-Uv {
 function Phase-PythonMcps {
     Say "[3/7] python MCPs (PyPI)"
     $failed = 0
+    $indexArgs = @()
+    if ($PyIndex) {
+        $idx = $PyIndex
+        # GitLab PyPI registry auth: any username + token as password.
+        if ($GitlabToken) { $idx = $idx -replace '://', "://token:$GitlabToken@" }
+        # Searched before PyPI; deps that aren't there (mcp, pydantic...) come from PyPI.
+        $indexArgs = @('--index', $idx)
+    }
     foreach ($pkg in $PyPyPiPackages) {
-        uv tool install --python 3.12 $pkg --reinstall *>$null
+        uv tool install --python 3.12 @indexArgs $pkg --reinstall *>$null
         if ($LASTEXITCODE -eq 0) { Ok $pkg }
         else { Warn "$pkg failed; retry: uv tool install --python 3.12 $pkg"; $failed++ }
     }
@@ -160,11 +181,11 @@ function Phase-RustBinary {
     }
 
     $archive = "waveform-mcp-rs-$($script:RustTarget).$($script:RustExt)"
-    $url = "$GhReleaseBase/$archive"
+    $url = "$DownloadBase/$archive"
     $tmp = New-Item -ItemType Directory -Path (Join-Path $env:TEMP "v4f-$(Get-Random)")
     try {
         try {
-            Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile (Join-Path $tmp $archive) -ErrorAction Stop
+            Invoke-WebRequest -UseBasicParsing -Headers $DlHeaders -Uri $url -OutFile (Join-Path $tmp $archive) -ErrorAction Stop
         }
         catch {
             Warn "download failed: $url"
@@ -208,7 +229,7 @@ function Get-Snippet {
         Get-Content -Raw (Join-Path $env:VIBE4FPGA_CONFIGS_DIR $Filename)
     }
     else {
-        Invoke-WebRequest -UseBasicParsing -Uri "$GhReleaseBase/$Filename" | Select-Object -ExpandProperty Content
+        Invoke-WebRequest -UseBasicParsing -Headers $DlHeaders -Uri "$DownloadBase/$Filename" | Select-Object -ExpandProperty Content
     }
 }
 
@@ -277,7 +298,12 @@ function Merge-Opencode {
         $snippetSrc = (Join-Path $env:VIBE4FPGA_CONFIGS_DIR 'opencode-mcp-config.yaml')
     }
     else {
-        $snippetSrc = "$GhReleaseBase/opencode-mcp-config.yaml"
+        # Fetch here so a private-GitLab token header is applied.
+        $snippetSrc = Join-Path $env:TEMP "v4f-opencode-$(Get-Random).yaml"
+        try {
+            Invoke-WebRequest -UseBasicParsing -Headers $DlHeaders -Uri "$DownloadBase/opencode-mcp-config.yaml" -OutFile $snippetSrc -ErrorAction Stop
+        }
+        catch { Warn "OpenCode snippet fetch failed: $_"; return }
     }
 
     # YAML lives in uv-with-pyyaml ephemeral env

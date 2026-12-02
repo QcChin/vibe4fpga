@@ -3,10 +3,11 @@
 #
 # One-liner:
 #   curl -fsSL https://github.com/QcChin/vibe4fpga/releases/latest/download/install.sh | sh
+#   curl -fsSL <gitlab-project>/-/releases/permalink/latest/downloads/install.sh | sh
 #
 # Installs:
 #   * 7 Python MCP servers from PyPI (via uv tool install)
-#   * 1 Rust MCP binary from GitHub Release (no Rust toolchain required)
+#   * 1 Rust MCP binary from GitHub/GitLab Release (no Rust toolchain required)
 #   * merges MCP config into detected agent hosts (Claude Code / Codex / OpenCode)
 #
 # Requires only `curl` and write access to ~/.local/bin and host configs.
@@ -22,6 +23,24 @@ VIBE4FPGA_VERSION="${VIBE4FPGA_VERSION:-__VIBE4FPGA_VERSION__}"
 REPO_OWNER="QcChin"
 REPO_NAME="vibe4fpga"
 GH_RELEASE_BASE="https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/download/${VIBE4FPGA_VERSION}"
+
+# GitLab CI (.gitlab-ci.yml) substitutes these two; GitHub releases leave them
+# as placeholders and fall back to GitHub Release assets + PyPI.
+DOWNLOAD_BASE="${VIBE4FPGA_DOWNLOAD_BASE:-__VIBE4FPGA_DOWNLOAD_BASE__}"
+PY_INDEX="${VIBE4FPGA_PY_INDEX:-__VIBE4FPGA_PY_INDEX__}"
+case "$DOWNLOAD_BASE" in __*) DOWNLOAD_BASE="$GH_RELEASE_BASE" ;; esac
+case "$PY_INDEX" in __*) PY_INDEX="" ;; esac
+# Private GitLab project: a token with read_api scope.
+GITLAB_TOKEN="${VIBE4FPGA_GITLAB_TOKEN:-}"
+
+# curl wrapper: adds the GitLab token header when one is set.
+dl() {
+    if [ -n "$GITLAB_TOKEN" ]; then
+        curl -fsSL --header "PRIVATE-TOKEN: $GITLAB_TOKEN" "$@"
+    else
+        curl -fsSL "$@"
+    fi
+}
 
 PY_PYPI_PACKAGES=(
     fpga-project-mcp
@@ -143,16 +162,19 @@ phase_platform() {
             ok "macOS Apple Silicon"
             ;;
         Darwin/x86_64)
-            RUST_TARGET=""
-            warn "macOS Intel · waveform-mcp-rs has no prebuilt binary yet, will be skipped"
+            RUST_TARGET=x86_64-apple-darwin
+            RUST_EXT=tar.gz
+            ok "macOS Intel"
             ;;
         Linux/x86_64)
-            RUST_TARGET=""
-            warn "Linux x86_64 · waveform-mcp-rs has no prebuilt binary yet, will be skipped"
+            RUST_TARGET=x86_64-unknown-linux-musl
+            RUST_EXT=tar.gz
+            ok "Linux x86_64"
             ;;
-        Linux/aarch64)
-            RUST_TARGET=""
-            warn "Linux aarch64 · waveform-mcp-rs has no prebuilt binary yet, will be skipped"
+        Linux/aarch64|Linux/arm64)
+            RUST_TARGET=aarch64-unknown-linux-musl
+            RUST_EXT=tar.gz
+            ok "Linux aarch64"
             ;;
         *)
             err "unsupported platform: $uname_s/$uname_m"
@@ -197,8 +219,18 @@ phase_uv() {
 phase_python_mcps() {
     say "[3/7] python MCPs (PyPI)"
     local failed=0
+    local index_args=()
+    if [ -n "$PY_INDEX" ]; then
+        local idx="$PY_INDEX"
+        # GitLab PyPI registry auth: any username + token as password.
+        if [ -n "$GITLAB_TOKEN" ]; then
+            idx="$(printf '%s' "$idx" | sed "s|://|://token:${GITLAB_TOKEN}@|")"
+        fi
+        # Searched before PyPI; deps that aren't there (mcp, pydantic...) come from PyPI.
+        index_args=(--index "$idx")
+    fi
     for pkg in "${PY_PYPI_PACKAGES[@]}"; do
-        if uv tool install --python 3.12 "$pkg" --reinstall >/dev/null 2>&1; then
+        if uv tool install --python 3.12 "${index_args[@]}" "$pkg" --reinstall >/dev/null 2>&1; then
             ok "$pkg"
         else
             warn "$pkg failed; retry: uv tool install --python 3.12 $pkg"
@@ -221,13 +253,13 @@ phase_rust_binary() {
     fi
 
     local archive="waveform-mcp-rs-${RUST_TARGET}.${RUST_EXT}"
-    local url="${GH_RELEASE_BASE}/${archive}"
+    local url="${DOWNLOAD_BASE}/${archive}"
     local tmp
     tmp="$(mktemp -d)"
     # shellcheck disable=SC2064
     trap "rm -rf '$tmp'" RETURN
 
-    if ! curl -fsSL -o "$tmp/$archive" "$url" 2>/dev/null; then
+    if ! dl -o "$tmp/$archive" "$url" 2>/dev/null; then
         warn "download failed: $url"
         warn "  (release ${VIBE4FPGA_VERSION} may not be published yet; skipping)"
         return 0
@@ -278,7 +310,7 @@ fetch_snippet() {
     if [ -n "${VIBE4FPGA_CONFIGS_DIR:-}" ] && [ -f "$VIBE4FPGA_CONFIGS_DIR/$filename" ]; then
         cat "$VIBE4FPGA_CONFIGS_DIR/$filename"
     else
-        curl -fsSL "${GH_RELEASE_BASE}/${filename}"
+        dl "${DOWNLOAD_BASE}/${filename}"
     fi
 }
 
@@ -364,7 +396,11 @@ merge_opencode() {
     if [ -n "${VIBE4FPGA_CONFIGS_DIR:-}" ] && [ -f "$VIBE4FPGA_CONFIGS_DIR/opencode-mcp-config.yaml" ]; then
         snippet_src="$VIBE4FPGA_CONFIGS_DIR/opencode-mcp-config.yaml"
     else
-        snippet_src="${GH_RELEASE_BASE}/opencode-mcp-config.yaml"
+        # Fetch with dl() so a private-GitLab token header is applied.
+        snippet_src="$(mktemp)"
+        if ! dl -o "$snippet_src" "${DOWNLOAD_BASE}/opencode-mcp-config.yaml" 2>/dev/null; then
+            warn "OpenCode snippet fetch failed"; rm -f "$snippet_src"; return 1
+        fi
     fi
 
     # uv run --with pyyaml gives us yaml without polluting user's Python env.

@@ -121,3 +121,47 @@ point names, which match.
   Then add it to a host and check that `/mcp` (Claude Code) lists it as
   connected.
 * Announce in whatever channel the team uses.
+
+## GitLab release (`.gitlab-ci.yml`)
+
+The GitLab mirror runs its own pipeline on the same `vX.Y.Z` tag. The pipeline
+needs no secrets: every upload uses `CI_JOB_TOKEN`.
+
+| Stage | Job | Output |
+| ----- | --- | ------ |
+| preflight | `preflight` | gen-skills drift, `/tmp` gate, and a check that every MCP `pyproject.toml` and `Cargo.toml` version matches the tag |
+| build | `rust:zigbuild` | `waveform-mcp-rs-<target>.tar.gz` for `x86_64/aarch64-unknown-linux-musl` (static) and `x86_64/aarch64-apple-darwin` |
+| build | `rust:xwin` | `waveform-mcp-rs-<target>.zip` for `x86_64/aarch64-pc-windows-msvc` |
+| build | `python:wheels` | wheels and sdists for `vibe4fpga-platform` and the 4 Python MCPs |
+| publish | `publish:pypi` | wheels go to the project's PyPI registry (`/api/v4/projects/<id>/packages/pypi`) |
+| publish | `publish:generic` | archives, `install.sh` / `install.ps1` (with this release's URLs filled in) and the `configs/*` snippets go to the Generic registry under `vibe4fpga/<tag>` |
+| release | `release` | a GitLab Release that links every asset. Each link sets `filepath`, so `/-/releases/permalink/latest/downloads/<file>` always points at the newest release |
+
+The Rust jobs cross-compile on ordinary Linux Docker runners
+(`cargo-zigbuild` for Linux and macOS, `cargo-xwin` for Windows MSVC), so the
+project needs no macOS or Windows runners. End users only download the
+binary and never need a Rust toolchain.
+
+End-user install:
+
+```bash
+curl -fsSL https://<gitlab-host>/<group>/vibe4fpga/-/releases/permalink/latest/downloads/install.sh | sh
+```
+
+```powershell
+irm https://<gitlab-host>/<group>/vibe4fpga/-/releases/permalink/latest/downloads/install.ps1 | iex
+```
+
+On a private project, export `VIBE4FPGA_GITLAB_TOKEN` (any token with
+`read_api` scope) before running the installer, and pass the same header to the
+first download (`curl -H "PRIVATE-TOKEN: $VIBE4FPGA_GITLAB_TOKEN" ...`). The
+installer adds the token to its asset downloads and to the uv index URL.
+
+Requirements on the GitLab side:
+
+* Package registry enabled (Settings → General → Visibility → Packages).
+* Runners using the Docker executor with access to `ghcr.io` and Docker Hub.
+  If the runners can't reach them, set the `*_IMAGE` CI/CD variables to a
+  mirror.
+* Running the pipeline by hand (Build → Pipelines → Run pipeline) does a dry
+  run: it builds everything and skips the publish and release stages.
