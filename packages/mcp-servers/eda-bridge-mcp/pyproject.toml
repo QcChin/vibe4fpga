@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "eda-bridge-mcp"
-version = "0.4.0"
+version = "0.4.1"
 description = "Deterministic EDA gateway MCP: Verilator/Yosys checks, Icarus simulation, Yosys/nextpnr, Vivado, Quartus, and verification scoring. No LLM calls."
 readme = "README.md"
 requires-python = ">=3.11,<3.13"

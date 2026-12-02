@@ -1,6 +1,6 @@
 [package]
 name = "waveform-mcp-rs"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2021"
 description = "MCP server for VCD/FST waveform analysis, written in Rust. Exposes 7 deterministic tools: parse / summarize / extract / get_signal_stats / decode_axi / map_signal_to_rtl / detect_anomalies. No LLM calls."
 license = "MIT"

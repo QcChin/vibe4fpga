@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "instrument-mcp"
-version = "0.4.0"
+version = "0.4.1"
 description = "MCP server for measurement instrument access (oscilloscope / spectrum analyzer) with a deterministic sim-vs-real diff classifier."
 readme = "README.md"
 requires-python = ">=3.11,<3.13"
