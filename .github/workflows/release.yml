@@ -144,7 +144,8 @@ jobs:
         with:
           skip-existing: true
 
-  # ── Build Rust binaries for Windows (x86_64) and macOS (arm64) ─────────────
+  # ── Build Rust binaries: Linux / macOS / Windows × x86_64 / arm64 ─────────
+  # Users download these; nobody needs a Rust toolchain to install.
   rust-build:
     name: Rust ${{ matrix.target }}
     needs: preflight
@@ -153,12 +154,27 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os:      windows-latest
-            target:  x86_64-pc-windows-msvc
-            archive: zip
+          # Linux: static musl binaries, built natively on each arch.
+          - os:      ubuntu-latest
+            target:  x86_64-unknown-linux-musl
+            archive: tar.gz
+          - os:      ubuntu-24.04-arm
+            target:  aarch64-unknown-linux-musl
+            archive: tar.gz
+          # macOS: the arm64 runner's SDK also targets Intel.
           - os:      macos-latest
             target:  aarch64-apple-darwin
             archive: tar.gz
+          - os:      macos-latest
+            target:  x86_64-apple-darwin
+            archive: tar.gz
+          # Windows: MSVC on the x64 runner can also target ARM64.
+          - os:      windows-latest
+            target:  x86_64-pc-windows-msvc
+            archive: zip
+          - os:      windows-latest
+            target:  aarch64-pc-windows-msvc
+            archive: zip
 
     steps:
       - uses: actions/checkout@v4
@@ -167,6 +183,13 @@ jobs:
         with:
           toolchain: stable
           target:    ${{ matrix.target }}
+          # The action defaults RUSTFLAGS to "-D warnings"; a release build
+          # shouldn't fail on a new lint.
+          rustflags: ''
+
+      - name: Install musl tools
+        if: contains(matrix.target, 'linux-musl')
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
 
       - name: cargo build --release
         working-directory: packages/mcp-servers/waveform-mcp-rs
@@ -179,7 +202,7 @@ jobs:
           set -e
           name="waveform-mcp-rs-${{ matrix.target }}"
           bin="target/${{ matrix.target }}/release/waveform-mcp-rs"
-          [ "${{ matrix.os }}" = "windows-latest" ] && bin="${bin}.exe"
+          [ "${{ matrix.archive }}" = "zip" ] && bin="${bin}.exe"
           mkdir -p "artefacts/${name}"
           cp "${bin}" "artefacts/${name}/"
           cp README.md "artefacts/${name}/" 2>/dev/null || true
@@ -194,7 +217,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: rust-${{ matrix.target }}
-          path: packages/mcp-servers/waveform-mcp-rs/artefacts/*.(zip|tar.gz)
+          # upload-artifact globs don't support (a|b) alternation.
+          path: |
+            packages/mcp-servers/waveform-mcp-rs/artefacts/*.zip
+            packages/mcp-servers/waveform-mcp-rs/artefacts/*.tar.gz
           if-no-files-found: error
           retention-days: 7
 
@@ -256,6 +282,9 @@ jobs:
           ```bash
           uv tool install fpga-project-mcp eda-bridge-mcp instrument-mcp datasheet-mcp
           ```
+
+          Prebuilt `waveform-mcp-rs`: Linux x86_64/arm64 (static musl),
+          macOS Intel/Apple Silicon, Windows x86_64/ARM64.
 
           Rust MCP: download the archive below for your platform, extract, drop
           `waveform-mcp-rs` on PATH. Or from source:
