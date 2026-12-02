@@ -228,20 +228,20 @@ module uart_rx_tb;
         got_error = 0;
         received_data = 0;
         timeout = 0;
-        while (timeout < TIMEOUT_CYCLES) begin
+        // No `return` in tasks: iverilog 12 (Ubuntu 24.04 apt) rejects it.
+        while (timeout < TIMEOUT_CYCLES && !got_valid && !got_error) begin
             @(posedge clk);
             timeout++;
             if (rx_valid) begin
                 got_valid = 1;
                 received_data = rx_data;
-                return;
             end
-            if (rx_frame_error) begin
+            else if (rx_frame_error) begin
                 got_error = 1;
-                return;
             end
         end
-        $display("TIMEOUT waiting for output at time %0t", $time);
+        if (!got_valid && !got_error)
+            $display("TIMEOUT waiting for output at time %0t", $time);
     endtask
 
     // Simulation timeout
@@ -348,11 +348,14 @@ module uart_rx_tb;
         
         // Send multiple frames back to back
         begin
-            logic [7:0] test_bytes [4] = '{8'hA5, 8'h3C, 8'hFF, 8'h01};
+            // Element-wise init: iverilog 12 rejects whole-array assignment.
+            logic [7:0] test_bytes [4];
             logic [7:0] recv_byte;
             logic gv, ge;
             int bb_pass;
             bb_pass = 1;
+            test_bytes[0] = 8'hA5; test_bytes[1] = 8'h3C;
+            test_bytes[2] = 8'hFF; test_bytes[3] = 8'h01;
             
             // Send first frame
             fork

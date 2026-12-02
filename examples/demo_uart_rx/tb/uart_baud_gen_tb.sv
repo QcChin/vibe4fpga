@@ -325,14 +325,14 @@ module tb_uart_baud_gen;
             // Verify tick comes back after exactly DIV cycles
             cycles_after_rst = 0;
             @(posedge clk); // first cycle after reset
-            while (tick !== 1'b1) begin
+            // No `break`: iverilog 12 (Ubuntu 24.04 apt) doesn't support it.
+            while (tick !== 1'b1 && cycles_after_rst >= 0) begin
                 @(posedge clk);
                 cycles_after_rst = cycles_after_rst + 1;
                 if (cycles_after_rst > DIV * 2) begin
                     $display("FAIL [reset_recovery]: Timeout waiting for tick after reset");
                     errors = errors + 1;
                     cycles_after_rst = -1;
-                    break;
                 end
             end
 
@@ -378,14 +378,13 @@ module tb_uart_baud_gen;
         begin
             integer cnt;
             cnt = 0;
-            while (tick !== 1'b1) begin
+            while (tick !== 1'b1 && cnt >= 0) begin
                 @(posedge clk);
                 cnt = cnt + 1;
                 if (cnt > DIV * 2) begin
                     $display("FAIL [boundary]: No tick after single-cycle reset");
                     errors = errors + 1;
                     cnt = -1;
-                    break;
                 end
             end
             if (cnt >= 0)
