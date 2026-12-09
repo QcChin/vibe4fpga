@@ -88,12 +88,17 @@ The tag push triggers `.github/workflows/release.yml`. Jobs run in this
 order:
 
 ```
-preflight  ──┬─► python-build (5 packages, parallel)   ──┬─► python-publish (OIDC)
-             │                                         │
-             └─► rust-build   (4 targets, parallel)   ──┤
-                                                       ▼
-                                                github-release
+ci ─► preflight ──┬─► python-build (5 packages, parallel) ──┬─► python-publish (OIDC)
+                  │                                       │
+                  └─► rust-build   (4 targets, parallel) ─┤
+                                                          ▼
+                                                   github-release
 ```
+
+`ci` is the full test suite from `ci.yml` (Windows Python + Rust tests,
+toolchain e2e, drift and `/tmp` checks). If it fails, nothing is built or
+published. `ci.yml` has no branch or PR trigger: it runs only on a tag push
+or by hand from the Actions tab.
 
 A failure in one `python-build` matrix cell skips its `python-publish` job
 but doesn't block the other publishes. `rust-build` builds Linux targets

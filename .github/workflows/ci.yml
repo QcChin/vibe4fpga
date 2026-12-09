@@ -1,10 +1,11 @@
 name: CI
 
+# Runs only as part of a release: release.yml calls it on a `v*` tag push and
+# blocks publishing until it passes. Branch pushes and PRs don't trigger it.
+# Run it by hand from the Actions tab (workflow_dispatch) when needed.
 on:
-  push:
-    branches: [main, develop]
-  pull_request:
-    branches: [main, develop]
+  workflow_call:
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}

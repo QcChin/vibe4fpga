@@ -82,12 +82,16 @@ git push origin v0.4.0
 push tag 会触发 `.github/workflows/release.yml`，job 的执行顺序如下：
 
 ```
-preflight  ──┬─► python-build（5 个包，并行）   ──┬─► python-publish（OIDC）
-             │                                  │
-             └─► rust-build  （4 个 target，并行）──┤
-                                                ▼
-                                         github-release
+ci ─► preflight ──┬─► python-build（5 个包，并行）  ──┬─► python-publish（OIDC）
+                  │                                  │
+                  └─► rust-build  （4 个 target，并行）─┤
+                                                     ▼
+                                              github-release
 ```
+
+`ci` 就是 `ci.yml` 里的完整测试（Windows 上的 Python + Rust 测试、工具链 e2e、
+drift 和 `/tmp` 检查），失败则不构建也不发布。`ci.yml` 没有分支 / PR 触发，
+只在推 tag 时运行，或在 Actions 页面手动触发。
 
 某个 `python-build` 矩阵格失败，只会跳过它对应的 `python-publish`，不影响其他包的发布。
 `rust-build` 在 Ubuntu 上构建 Linux target，在 `windows-latest` 上构建 Windows target。
