@@ -119,7 +119,9 @@ jobs:
   python-publish:
     name: Publish ${{ matrix.package }} to PyPI
     needs: python-build
-    if: github.event_name == 'push' || github.event.inputs.dry_run != 'true'
+    # Opt-in: PyPI trusted publishing must be registered first (docs/releasing.md),
+    # then set the repo variable PYPI_PUBLISH=true (Settings → Variables → Actions).
+    if: vars.PYPI_PUBLISH == 'true' && (github.event_name == 'push' || github.event.inputs.dry_run != 'true')
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -266,9 +268,11 @@ jobs:
         run: |
           set -e
           tag="${GITHUB_REF_NAME}"
-          gh release create "$tag" \
-            --title "$tag" \
-            --notes-file <(cat <<'NOTES'
+          assets=(rust-artefacts/*.zip rust-artefacts/*.tar.gz
+                  release-assets/install.sh release-assets/install.ps1
+                  configs/claude-mcp-config.json configs/codex-config.toml
+                  configs/opencode-mcp-config.yaml)
+          sed "s|\$tag|$tag|g" > notes.md <<'NOTES'
           ## Install (end user, no clone)
 
           ```bash
@@ -315,10 +319,10 @@ jobs:
           attached below and live under [`configs/`](../tree/$tag/configs)
           in the source tree.
           NOTES
-            ) \
-            rust-artefacts/*.zip rust-artefacts/*.tar.gz \
-            release-assets/install.sh \
-            release-assets/install.ps1 \
-            configs/claude-mcp-config.json \
-            configs/codex-config.toml \
-            configs/opencode-mcp-config.yaml
+          # Re-running for an existing tag refreshes notes + assets instead of failing.
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release edit "$tag" --title "$tag" --notes-file notes.md
+            gh release upload "$tag" "${assets[@]}" --clobber
+          else
+            gh release create "$tag" --title "$tag" --notes-file notes.md "${assets[@]}"
+          fi

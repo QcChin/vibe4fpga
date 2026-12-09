@@ -24,6 +24,10 @@ PyPI 没有"标记项目弃用"的 API。墓碑版本发布后，项目 owner �
 
 ## PyPI 一次性配置
 
+PyPI 发布默认关闭：在开启之前 `python-publish` job 会被跳过，GitHub Release 照常发布。
+要开启，先完成下面的步骤，再添加仓库变量 `PYPI_PUBLISH=true`
+（Settings → Secrets and variables → Actions → Variables）。
+
 PyPI trusted publishing 要求每个项目先在 PyPI 上存在，并把本仓库和工作流登记为
 trusted publisher。每个包做一次：
 

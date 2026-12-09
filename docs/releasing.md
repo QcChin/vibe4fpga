@@ -28,6 +28,11 @@ broken.
 
 ## One-time PyPI setup
 
+Publishing to PyPI is off until you opt in. Until then the `python-publish`
+job is skipped and the GitHub Release still goes out. To turn it on, finish
+the steps below, then add the repository variable `PYPI_PUBLISH=true`
+(Settings → Secrets and variables → Actions → Variables).
+
 PyPI trusted publishing requires each project to exist on PyPI and name
 this repo + workflow as a trusted publisher. Do this once per package:
 
