@@ -161,13 +161,16 @@ jobs:
           - os:      ubuntu-24.04-arm
             target:  aarch64-unknown-linux-musl
             archive: tar.gz
-          # macOS: the arm64 runner's SDK also targets Intel.
-          - os:      macos-latest
+          # macOS: cross-compiled on Linux with cargo-zigbuild. Hosted macOS
+          # runners sat in the queue until the job was cancelled.
+          - os:      ubuntu-latest
             target:  aarch64-apple-darwin
             archive: tar.gz
-          - os:      macos-latest
+            zig:     true
+          - os:      ubuntu-latest
             target:  x86_64-apple-darwin
             archive: tar.gz
+            zig:     true
           # Windows: MSVC on the x64 runner can also target ARM64.
           - os:      windows-latest
             target:  x86_64-pc-windows-msvc
@@ -191,9 +194,24 @@ jobs:
         if: contains(matrix.target, 'linux-musl')
         run: sudo apt-get update && sudo apt-get install -y musl-tools
 
+      - uses: actions/setup-python@v5
+        if: matrix.zig
+        with:
+          python-version: '3.12'
+
+      - name: Install cargo-zigbuild + zig
+        if: matrix.zig
+        run: python -m pip install cargo-zigbuild ziglang
+
       - name: cargo build --release
+        if: ${{ !matrix.zig }}
         working-directory: packages/mcp-servers/waveform-mcp-rs
         run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: cargo zigbuild --release
+        if: matrix.zig
+        working-directory: packages/mcp-servers/waveform-mcp-rs
+        run: cargo zigbuild --release --locked --target ${{ matrix.target }}
 
       - name: Package
         working-directory: packages/mcp-servers/waveform-mcp-rs
@@ -227,7 +245,9 @@ jobs:
   # ── Attach Rust binaries + host-config snippets to the GitHub Release ──────
   github-release:
     name: GitHub Release
-    needs: [python-publish, rust-build]
+    # Depends on the builds, not on python-publish: a PyPI failure (e.g.
+    # trusted publishing not set up yet) must not block the GitHub Release.
+    needs: [python-build, rust-build]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:

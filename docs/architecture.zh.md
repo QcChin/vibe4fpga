@@ -142,7 +142,7 @@ MCP 的 parity 测试检查，跨 MCP 引用由 `eda-bridge-mcp/tests/test_fleet
 已知会失败的示例仿真可以登记在 `test_examples_e2e.py` 的 `KNOWN_SIM_FAILURES`
 里，标记为 `xfail(strict=True)`，一旦开始通过测试套件会报出来。v0.4 中这个列表为空。
 
-CI 矩阵：`macos-latest` × `windows-latest` × （6 个 Python 包 + 1 个 Rust
+CI 矩阵：`windows-latest` × （6 个 Python 包 + 1 个 Rust
 crate），外加 Ubuntu 上的工具链 e2e job。
 
 ## 风险登记

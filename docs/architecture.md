@@ -149,7 +149,7 @@ A known-failing example simulation can be listed in `KNOWN_SIM_FAILURES` in
 `test_examples_e2e.py`. It is then marked `xfail(strict=True)`, so the suite
 flags the day it starts passing. The list is empty in v0.4.
 
-CI matrix: `macos-latest` × `windows-latest` × (6 Python packages + 1 Rust
+CI matrix: `windows-latest` × (6 Python packages + 1 Rust
 crate), plus the Ubuntu toolchain e2e job.
 
 ## Risk register

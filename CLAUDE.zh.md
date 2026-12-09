@@ -47,7 +47,7 @@ Rust：`cd packages/mcp-servers/waveform-mcp-rs && cargo test --locked`。
 
 ## Python 版本
 
-所有 Python 包瞄准 **3.11–3.12**（`requires-python = ">=3.11,<3.13"`）。`mcp` SDK 还不支持 3.13。CI 在 `macos-latest` 和 `windows-latest` 上都用 3.12。
+所有 Python 包瞄准 **3.11–3.12**（`requires-python = ">=3.11,<3.13"`）。`mcp` SDK 还不支持 3.13。CI 在 `windows-latest` 上用 3.12。
 
 ## 单个 MCP 的结构（新增 MCP 照这个抄）
 
@@ -85,7 +85,7 @@ Skill 格式：`tools:` 是本 MCP 的工具名列表，或 `<mcp>.<tool>` 形�
 1. **不允许 `/tmp` 硬编码。** `grep -RIn '"/tmp' packages/mcp-servers packages/shared` 必须零命中——用 `vibe4fpga_platform.scratch_file(suffix)` / `scratch_dir(prefix)`。`no-tmp-hardcode` CI job 否则会让构建失败。
 2. **所有 subprocess 调用都走 `vibe4fpga_platform.run()`。** 它给子进程注入 `PYTHONIOENCODING=utf-8` + `PYTHONUTF8=1`（防止中文 Windows 上 GBK 乱码），Windows 路径超过 240 字符时加 `\\?\` 前缀，超时统一升级成 `ProcessTimeoutError`。
 3. **Tool 发现走 `find_tool` / `require_tool`。** Windows 上认 `PATHEXT`，认厂商安装变量（`VIVADO_ROOT`、`QUARTUS_SH` 等）。可执行文件名别硬编码。
-4. **Windows 是 Tier-1 目标。** 开发常在 macOS，但 CI 跑全矩阵：`macos-latest` × `windows-latest`；工具链 e2e job 跑在 `ubuntu-latest` 上。
+4. **Windows 是 Tier-1 目标。** 开发常在 macOS，但 CI 的 Python + Rust 矩阵只跑 `windows-latest`（macOS runner 排队拿不到，已移除）；工具链 e2e job 跑在 `ubuntu-latest` 上。
 
 ## 测试分层
 

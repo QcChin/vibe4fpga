@@ -83,17 +83,19 @@ The tag push triggers `.github/workflows/release.yml`. Jobs run in this
 order:
 
 ```
-preflight  ──┬─► python-build (5 packages, parallel)   ──► python-publish (OIDC)
-             │
-             └─► rust-build   (mac + win, parallel)     ──┐
-                                                          │
-                                                          ▼
-                                                   github-release
+preflight  ──┬─► python-build (5 packages, parallel)   ──┬─► python-publish (OIDC)
+             │                                         │
+             └─► rust-build   (6 targets, parallel)   ──┤
+                                                       ▼
+                                                github-release
 ```
 
 A failure in one `python-build` matrix cell skips its `python-publish` job
-but doesn't block the others. The Rust job is independent. The GitHub
-release job runs only after both upstream legs finish.
+but doesn't block the other publishes. `rust-build` builds Linux and macOS
+targets on Ubuntu (macOS via `cargo-zigbuild`) and Windows targets on
+`windows-latest`. `github-release` waits for `python-build` and `rust-build`,
+not for `python-publish`, so a PyPI failure (for example, trusted publishing
+not set up yet) doesn't block the GitHub Release.
 
 ## Dry-run
 

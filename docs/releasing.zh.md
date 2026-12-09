@@ -78,16 +78,18 @@ git push origin v0.4.0
 push tag 会触发 `.github/workflows/release.yml`，job 的执行顺序如下：
 
 ```
-preflight  ──┬─► python-build（5 个包，并行）   ──► python-publish（OIDC）
-             │
-             └─► rust-build  （mac + win，并行）  ──┐
-                                                   │
-                                                   ▼
-                                            github-release
+preflight  ──┬─► python-build（5 个包，并行）   ──┬─► python-publish（OIDC）
+             │                                  │
+             └─► rust-build  （6 个 target，并行）──┤
+                                                ▼
+                                         github-release
 ```
 
-某个 `python-build` 矩阵格失败，只会跳过它对应的 `python-publish`，不影响其他包。
-Rust job 是独立的。GitHub release job 要等上游两条线都跑完才执行。
+某个 `python-build` 矩阵格失败，只会跳过它对应的 `python-publish`，不影响其他包的发布。
+`rust-build` 在 Ubuntu 上构建 Linux 和 macOS target（macOS 用 `cargo-zigbuild` 交叉编译），
+Windows target 在 `windows-latest` 上构建。`github-release` 只等 `python-build` 和
+`rust-build`，不等 `python-publish`，所以 PyPI 失败（比如还没配 trusted publishing）
+不会挡住 GitHub Release。
 
 ## Dry-run
 

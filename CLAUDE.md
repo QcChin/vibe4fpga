@@ -46,7 +46,7 @@ Ruff is configured (`select = ["E", "F", "I"]`) in each `pyproject.toml` — run
 
 ## Python version
 
-All Python packages target **3.11–3.12** (`requires-python = ">=3.11,<3.13"`). 3.13 is not yet supported by the `mcp` SDK. CI uses 3.12 on `macos-latest` and `windows-latest`.
+All Python packages target **3.11–3.12** (`requires-python = ">=3.11,<3.13"`). 3.13 is not yet supported by the `mcp` SDK. CI uses 3.12 on `windows-latest`.
 
 ## Per-MCP structure (follow this shape for new MCPs)
 
@@ -84,7 +84,7 @@ Skill schema: `tools:` is a list of local tool names or `<mcp>.<tool>` refs to a
 1. **No `/tmp` hardcodes.** `grep -RIn '"/tmp' packages/mcp-servers packages/shared` must return zero hits — use `vibe4fpga_platform.scratch_file(suffix)` / `scratch_dir(prefix)` instead. The `no-tmp-hardcode` CI job fails the build otherwise.
 2. **All subprocess calls go through `vibe4fpga_platform.run()`.** It forces `PYTHONIOENCODING=utf-8` + `PYTHONUTF8=1` in the child env (prevents GBK corruption on CN Windows), adds `\\?\` long-path prefix when Windows paths exceed 240 chars, and surfaces timeouts as `ProcessTimeoutError`.
 3. **Tool discovery via `find_tool` / `require_tool`.** Respects `PATHEXT` on Windows and vendor install-hint env vars (`VIVADO_ROOT`, `QUARTUS_SH`, etc.). Don't hardcode executable names.
-4. **Windows is a Tier-1 target.** Dev often happens on macOS but CI runs the full matrix on `macos-latest` × `windows-latest`; the toolchain e2e job runs on `ubuntu-latest`.
+4. **Windows is a Tier-1 target.** Dev often happens on macOS but CI runs the Python + Rust matrix on `windows-latest` only (macOS runners were dropped for queue starvation); the toolchain e2e job runs on `ubuntu-latest`.
 
 ## Testing tiers
 

@@ -28,14 +28,14 @@ jobs:
           fi
           echo "OK: no /tmp hardcodes."
 
-  # ── Python packages: shared libs + 4 Python MCP servers on mac + win ────────────────
+  # ── Python packages: shared libs + 4 Python MCP servers on Windows ───────────────────
   python-test:
     name: Python — ${{ matrix.package }} @ ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [windows-latest]
         package:
           - shared/platform
           - shared/mcp-testkit
@@ -79,14 +79,14 @@ jobs:
           fi
           exit "$EXIT_CODE"
 
-  # ── Rust: waveform-mcp-rs on mac + win ───────────────────────────────────────
+  # ── Rust: waveform-mcp-rs on Windows ─────────────────────────────────────────
   rust-test:
     name: Rust — ${{ matrix.package }} @ ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [windows-latest]
         package:
           - mcp-servers/waveform-mcp-rs
 
