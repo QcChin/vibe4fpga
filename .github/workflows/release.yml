@@ -320,9 +320,12 @@ jobs:
           in the source tree.
           NOTES
           # Re-running for an existing tag refreshes notes + assets instead of failing.
+          # Deleting and re-pushing a tag turns its release into a draft, so
+          # publish it explicitly.
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release edit "$tag" --title "$tag" --notes-file notes.md
             gh release upload "$tag" "${assets[@]}" --clobber
+            gh release edit "$tag" --title "$tag" --notes-file notes.md \
+              --tag "$tag" --draft=false --latest
           else
             gh release create "$tag" --title "$tag" --notes-file notes.md "${assets[@]}"
           fi
