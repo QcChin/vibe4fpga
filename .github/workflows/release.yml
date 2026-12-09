@@ -101,10 +101,17 @@ jobs:
         working-directory: packages/${{ matrix.package }}
         run: uv build
 
+      - name: Artifact name (no '/')
+        id: art
+        shell: bash
+        run: echo "name=python-${PKG//\//-}" >> "$GITHUB_OUTPUT"
+        env:
+          PKG: ${{ matrix.package }}
+
       - name: Upload dist/ as artefact
         uses: actions/upload-artifact@v4
         with:
-          name:       python-${{ matrix.package }}
+          name:       ${{ steps.art.outputs.name }}
           path:       packages/${{ matrix.package }}/dist/*
           if-no-files-found: error
           retention-days: 7
@@ -133,10 +140,17 @@ jobs:
           - deprecated/vibe4fpga-verify-mcp
 
     steps:
+      - name: Artifact name (no '/')
+        id: art
+        shell: bash
+        run: echo "name=python-${PKG//\//-}" >> "$GITHUB_OUTPUT"
+        env:
+          PKG: ${{ matrix.package }}
+
       - name: Download build artefact
         uses: actions/download-artifact@v4
         with:
-          name: python-${{ matrix.package }}
+          name: ${{ steps.art.outputs.name }}
           path: dist
 
       - name: Publish to PyPI (OIDC)
@@ -144,7 +158,7 @@ jobs:
         with:
           skip-existing: true
 
-  # ── Build Rust binaries: Linux / macOS / Windows × x86_64 / arm64 ─────────
+  # ── Build Rust binaries: Linux / Windows × x86_64 / arm64 ───────────────
   # Users download these; nobody needs a Rust toolchain to install.
   rust-build:
     name: Rust ${{ matrix.target }}
@@ -161,16 +175,6 @@ jobs:
           - os:      ubuntu-24.04-arm
             target:  aarch64-unknown-linux-musl
             archive: tar.gz
-          # macOS: cross-compiled on Linux with cargo-zigbuild. Hosted macOS
-          # runners sat in the queue until the job was cancelled.
-          - os:      ubuntu-latest
-            target:  aarch64-apple-darwin
-            archive: tar.gz
-            zig:     true
-          - os:      ubuntu-latest
-            target:  x86_64-apple-darwin
-            archive: tar.gz
-            zig:     true
           # Windows: MSVC on the x64 runner can also target ARM64.
           - os:      windows-latest
             target:  x86_64-pc-windows-msvc
@@ -194,24 +198,9 @@ jobs:
         if: contains(matrix.target, 'linux-musl')
         run: sudo apt-get update && sudo apt-get install -y musl-tools
 
-      - uses: actions/setup-python@v5
-        if: matrix.zig
-        with:
-          python-version: '3.12'
-
-      - name: Install cargo-zigbuild + zig
-        if: matrix.zig
-        run: python -m pip install cargo-zigbuild ziglang
-
       - name: cargo build --release
-        if: ${{ !matrix.zig }}
         working-directory: packages/mcp-servers/waveform-mcp-rs
         run: cargo build --release --locked --target ${{ matrix.target }}
-
-      - name: cargo zigbuild --release
-        if: matrix.zig
-        working-directory: packages/mcp-servers/waveform-mcp-rs
-        run: cargo zigbuild --release --locked --target ${{ matrix.target }}
 
       - name: Package
         working-directory: packages/mcp-servers/waveform-mcp-rs
@@ -304,7 +293,8 @@ jobs:
           ```
 
           Prebuilt `waveform-mcp-rs`: Linux x86_64/arm64 (static musl),
-          macOS Intel/Apple Silicon, Windows x86_64/ARM64.
+          Windows x86_64/ARM64. No macOS prebuilt: on macOS build it with
+          `cargo install` (below).
 
           Rust MCP: download the archive below for your platform, extract, drop
           `waveform-mcp-rs` on PATH. Or from source:

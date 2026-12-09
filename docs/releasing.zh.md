@@ -80,14 +80,14 @@ push tag 会触发 `.github/workflows/release.yml`，job 的执行顺序如下�
 ```
 preflight  ──┬─► python-build（5 个包，并行）   ──┬─► python-publish（OIDC）
              │                                  │
-             └─► rust-build  （6 个 target，并行）──┤
+             └─► rust-build  （4 个 target，并行）──┤
                                                 ▼
                                          github-release
 ```
 
 某个 `python-build` 矩阵格失败，只会跳过它对应的 `python-publish`，不影响其他包的发布。
-`rust-build` 在 Ubuntu 上构建 Linux 和 macOS target（macOS 用 `cargo-zigbuild` 交叉编译），
-Windows target 在 `windows-latest` 上构建。`github-release` 只等 `python-build` 和
+`rust-build` 在 Ubuntu 上构建 Linux target，在 `windows-latest` 上构建 Windows target。
+不提供 macOS 预编译包：托管 macOS runner 一直排不上，macOS 用户用 `cargo install` 自行编译。`github-release` 只等 `python-build` 和
 `rust-build`，不等 `python-publish`，所以 PyPI 失败（比如还没配 trusted publishing）
 不会挡住 GitHub Release。
 

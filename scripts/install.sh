@@ -138,14 +138,10 @@ phase_platform() {
     PLATFORM_ARCH="$uname_m"
     case "$uname_s/$uname_m" in
         Darwin/arm64)
-            RUST_TARGET=aarch64-apple-darwin
-            RUST_EXT=tar.gz
-            ok "macOS Apple Silicon"
+            ok "macOS Apple Silicon"  # no prebuilt Rust binary; RUST_TARGET stays empty
             ;;
         Darwin/x86_64)
-            RUST_TARGET=x86_64-apple-darwin
-            RUST_EXT=tar.gz
-            ok "macOS Intel"
+            ok "macOS Intel"  # no prebuilt Rust binary; RUST_TARGET stays empty
             ;;
         Linux/x86_64)
             RUST_TARGET=x86_64-unknown-linux-musl
@@ -220,6 +216,7 @@ phase_rust_binary() {
     say "[4/7] waveform-mcp-rs (Rust binary)"
     if [ -z "$RUST_TARGET" ]; then
         warn "skipped: no prebuilt for $PLATFORM_OS/$PLATFORM_ARCH"
+        warn "  build from source: cargo install --git https://github.com/QcChin/vibe4fpga waveform-mcp-rs"
         return 0
     fi
 

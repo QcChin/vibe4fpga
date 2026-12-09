@@ -85,15 +85,16 @@ order:
 ```
 preflight  ──┬─► python-build (5 packages, parallel)   ──┬─► python-publish (OIDC)
              │                                         │
-             └─► rust-build   (6 targets, parallel)   ──┤
+             └─► rust-build   (4 targets, parallel)   ──┤
                                                        ▼
                                                 github-release
 ```
 
 A failure in one `python-build` matrix cell skips its `python-publish` job
-but doesn't block the other publishes. `rust-build` builds Linux and macOS
-targets on Ubuntu (macOS via `cargo-zigbuild`) and Windows targets on
-`windows-latest`. `github-release` waits for `python-build` and `rust-build`,
+but doesn't block the other publishes. `rust-build` builds Linux targets
+on Ubuntu and Windows targets on `windows-latest`. There is no macOS
+prebuilt: hosted macOS runners never picked up the jobs, and macOS users
+build with `cargo install`. `github-release` waits for `python-build` and `rust-build`,
 not for `python-publish`, so a PyPI failure (for example, trusted publishing
 not set up yet) doesn't block the GitHub Release.
 
